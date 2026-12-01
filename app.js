@@ -231,7 +231,7 @@ function selectBuilding(b, fly) { highlight(b); current = { b }; renderInfo(); i
 function showLandmark(l, fly) {
   const b = l.b != null ? D.buildings[l.b] : null;
   highlight(b); current = { l, b }; renderInfo();
-  if (fly) { if (b) fitBuilding(b); else flyTo(l.c[0], l.c[1], 300); }
+  if (fly) { if (b) fitBuilding(b); else flyTo(l.c[0], l.c[1], l.span || 300); }
   $('#lmMenu').hidden = true;
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
