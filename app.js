@@ -605,7 +605,7 @@ document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 let three = null, replacedIds = [];
 async function load3D() {
   try {
-    const { add3D, ASSETS } = await import('./scene3d.js?v=41');
+    const { add3D, ASSETS } = await import('./scene3d.js?v=36');
     ($('#statusTxt') || {}).textContent = 'Loading 3D greenery';
     three = await add3D(map, D, { beforeId: 'zone-label', onProgress: (n, t) => (($('#statusTxt') || {}).textContent = `3D models ${n}/${t}`) });
     replacedIds = three.replaced;
@@ -638,7 +638,7 @@ async function load3D() {
     window.__um.directions = setupDirections({ map, D, explore: ex, places: directionPlaces(), onOpen: () => { $('#info').hidden = true; $('#legend').hidden = true; } });
     // the game world: 3D streets, furniture, parked cars, traffic and pedestrians
     try {
-      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=46');
+      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=47');
       window.__um.world = await setupWorld({ map, D, three, explore: ex, planner: window.__um.directions.planner, onStatus: (t) => (($('#statusTxt') || {}).textContent = t) });
       ($('#modelCredits') || {}).innerHTML += ' Streets: ' + Object.values(WORLD_MODELS).map((a) => `<a href="https://polyfork.dev/asset/${a.slug}" target="_blank" rel="noopener">${esc(a.name)}</a>`).join(' · ') + ' by Polyfork (CC BY 4.0).';
       console.info('world', JSON.stringify(window.__um.world.counts));

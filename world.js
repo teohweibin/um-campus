@@ -554,8 +554,22 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
   const add = { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false };
   const poolMat = new THREE.MeshBasicMaterial({ map: poolTex, color: 0xffc98f, opacity: 0.82, ...add });   // ~3000 K warm white
   const beamMat = new THREE.MeshBasicMaterial({ map: poolTex, color: 0xfff0dc, opacity: 0.42, ...add });
-  const haloMat = new THREE.SpriteMaterial({ map: haloTex, color: 0xffd9a8, opacity: 0.55, ...add });
   const headMat = new THREE.MeshBasicMaterial({ color: 0xfff6e6 });
+  const haloBillboard = new THREE.ShaderMaterial({
+    uniforms: { map: { value: haloTex }, color: { value: new THREE.Color(0xffd9a8) }, opacity: { value: 0.55 },
+      uRight: { value: new THREE.Vector3(1, 0, 0) }, uUp: { value: new THREE.Vector3(0, 1, 0) } },
+    vertexShader: `uniform vec3 uRight; uniform vec3 uUp; varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec3 c = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        float s = length(instanceMatrix[0].xyz);
+        vec3 p = c + (uRight * position.x + uUp * position.y) * s;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }`,
+    fragmentShader: `uniform sampler2D map; uniform vec3 color; uniform float opacity; varying vec2 vUv;
+      void main() { vec4 t = texture2D(map, vUv); gl_FragColor = vec4(color * t.rgb, t.a * opacity); }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
   const night = new THREE.Group(); night.visible = false; root.add(night);
   // lamp heads: cobra-head lights reach over the road, campus lamp posts light from the top
   const heads = [];
@@ -565,13 +579,22 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
     const bulb = new THREE.InstancedMesh(new THREE.SphereGeometry(0.3, 10, 8), headMat, heads.length);
     const pg = new THREE.PlaneGeometry(1, 1); pg.rotateX(-Math.PI / 2);
     const pool = new THREE.InstancedMesh(pg, poolMat, heads.length);
+    // glow round every bulb in ONE draw call: an instanced quad turned to face the camera in the shader
+    const halos = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), haloBillboard, heads.length);
+    halos.frustumCulled = false; halos.renderOrder = 6;
+    halos.onBeforeRender = () => {
+      const b = (map.getBearing() * Math.PI) / 180, p = (map.getPitch() * Math.PI) / 180;
+      const fx = Math.sin(b), fz = -Math.cos(b);                                // camera heading on the ground (scene axes)
+      haloBillboard.uniforms.uRight.value.set(Math.cos(b), 0, Math.sin(b));
+      haloBillboard.uniforms.uUp.value.set(fx * Math.cos(p), Math.sin(p), fz * Math.cos(p));
+    };
+    night.add(halos);
     heads.forEach(([x, y, h, r], i) => {
       bulb.setMatrixAt(i, m4.makeTranslation(x, h, -y));
       pool.setMatrixAt(i, m4.compose(vv.set(x, 0.22, -y), qq.identity(), ss.set(r, 1, r)));
-      const halo = new THREE.Sprite(haloMat); halo.position.set(x, h - 0.1, -y); halo.scale.setScalar(r * 0.16); halo.renderOrder = 6;
-      night.add(halo);                                                        // glow in the air around the bulb
+      halos.setMatrixAt(i, m4.compose(vv.set(x, h - 0.1, -y), qq.identity(), ss.set(r * 0.16, r * 0.16, r * 0.16)));
     });
-    bulb.computeBoundingSphere(); pool.computeBoundingSphere();
+    bulb.computeBoundingSphere(); pool.computeBoundingSphere(); halos.instanceMatrix.needsUpdate = true;
     pool.renderOrder = 5;
     night.add(bulb, pool);
   }
@@ -677,7 +700,8 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
     const visible = z >= 14.3;
     root.visible = visible;
     simOn = visible && (explore.state.mode || z >= 16);
-    for (const o of [...cars, ...peds]) (o.obj || o.o).visible = simOn;
+    for (let i = 0; i < cars.length; i++) cars[i].obj.visible = simOn;   // no temporary arrays every frame
+    for (let i = 0; i < peds.length; i++) peds[i].o.visible = simOn;
     if (!simOn) return;
     clock += dt;
     for (const m of mixers) m.update(dt);

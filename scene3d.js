@@ -374,6 +374,7 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     onAdd(m, gl) {
       renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: true });
       renderer.autoClear = false;
+      this.renderer = renderer;                                    // exposed for profiling (renderer.info)
     },
     render(gl, matrix) {
       const z = map.getZoom();
