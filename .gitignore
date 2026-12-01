@@ -1,0 +1,4 @@
+.DS_Store
+# notes and an example for adding custom models (not loaded by the site)
+models/README.md
+models/models.example.json

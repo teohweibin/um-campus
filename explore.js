@@ -1,0 +1,614 @@
+// Explore mode: walk the streets, drive a car or ride the T789 / T815 bus in third person,
+// plus the two bus routes and their live positions (Prasarana GTFS Realtime via data.gov.my, CC BY 4.0).
+// Models: Polyfork (CC BY 4.0), loaded from Polyfork's CDN.
+/* global maplibregl */
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const CDN = 'https://polyfork.dev/cdn/';
+export const EXPLORE_MODELS = {
+  student: { slug: 'graduate-student-945ef0', name: 'Graduate Student' },
+  car: { slug: 'compact-hatchback-386417', name: 'Compact Hatchback' },
+  bus: { slug: 'city-bus-49fd97', name: 'City Bus' },
+};
+const ROUTE_STYLE = { T789: { color: '#008716', feed: 'rapid-bus-kl', rid: 'T7890' }, T815: { color: '#d9822b', feed: 'rapid-bus-mrtfeeder', rid: 'T815' } };
+const RT = 'https://api.data.gov.my/gtfs-realtime/vehicle-position/prasarana/?category=';
+const POLL_MS = 20000;
+const CAM = { walk: { pitch: 76, zoom: 21.4, ahead: 2 }, drive: { pitch: 60, zoom: 19.7, ahead: 6 }, bus: { pitch: 62, zoom: 19.5, ahead: 7 } };
+// C cycles these views; each scales the mode's own camera
+const VIEWS = [{ id: 'chase', label: 'Chase', pitch: 0, zoom: 0 }, { id: 'high', label: 'High', pitch: -18, zoom: -0.6 }, { id: 'top', label: 'Top', pitch: -55, zoom: -1.0 }];
+
+// ----------------------------------------------------------------------------- tiny protobuf reader for GTFS-RT VehiclePosition
+function varint(b, i) { let r = 0, s = 1, c; do { c = b[i++]; r += (c & 0x7f) * s; s *= 128; } while (c & 0x80); return [r, i]; }
+function fields(b) {
+  const out = []; let i = 0;
+  while (i < b.length) {
+    let k; [k, i] = varint(b, i);
+    const f = Math.floor(k / 8), w = k & 7;
+    if (w === 0) { let v; [v, i] = varint(b, i); out.push([f, v]); }
+    else if (w === 1) { out.push([f, null]); i += 8; }
+    else if (w === 2) { let L; [L, i] = varint(b, i); out.push([f, b.subarray(i, i + L)]); i += L; }
+    else if (w === 5) { out.push([f, new DataView(b.buffer, b.byteOffset + i, 4).getFloat32(0, true)]); i += 4; }
+    else break;
+  }
+  return out;
+}
+const text = (b) => new TextDecoder().decode(b);
+function decodeVehicles(buf) {
+  const vs = [];
+  for (const [f, ent] of fields(new Uint8Array(buf))) {
+    if (f !== 2) continue;
+    for (const [g, veh] of fields(ent)) {
+      if (g !== 4) continue;
+      const v = {};
+      for (const [h, x] of fields(veh)) {
+        if (h === 1) for (const [t, y] of fields(x)) { if (t === 1) v.trip = text(y); if (t === 5) v.route = text(y); }
+        if (h === 2) for (const [t, y] of fields(x)) { if (t === 1) v.lat = y; if (t === 2) v.lon = y; if (t === 3) v.bearing = y; if (t === 5) v.speed = y; }
+        if (h === 5) v.ts = x;
+        if (h === 8) for (const [t, y] of fields(x)) { if (t === 1) v.id = text(y); if (t === 3) v.plate = text(y); }
+      }
+      if (v.lat && v.lon) vs.push(v);
+    }
+  }
+  return vs;
+}
+
+// ----------------------------------------------------------------------------- geometry
+function pip(x, y, f) {
+  let inside = false;
+  for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) {
+    const xi = f[i], yi = f[i + 1], xj = f[j], yj = f[j + 1];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi) inside = !inside;
+  }
+  return inside;
+}
+class Path { // polyline with arc length, in campus metres
+  constructor(pts, loop) {
+    this.p = pts; this.loop = loop; this.s = [0];
+    for (let i = 1; i < pts.length; i++) this.s.push(this.s[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    this.L = this.s.at(-1);
+  }
+  at(s) {
+    s = this.loop ? ((s % this.L) + this.L) % this.L : Math.max(0, Math.min(this.L, s));
+    let lo = 0, hi = this.s.length - 1;
+    while (lo < hi - 1) { const m = (lo + hi) >> 1; if (this.s[m] <= s) lo = m; else hi = m; }
+    const a = this.p[lo], b = this.p[hi], seg = this.s[hi] - this.s[lo] || 1, t = (s - this.s[lo]) / seg;
+    return { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, h: Math.atan2(b[0] - a[0], b[1] - a[1]) };
+  }
+  // nearest arc length to (x, y); with a heading, prefer segments running the same way (loops pass some roads twice)
+  project(x, y, heading = null, near = null) {
+    let best = null;
+    for (let i = 0; i < this.p.length - 1; i++) {
+      const a = this.p[i], b = this.p[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L2));
+      let d = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+      const s = this.s[i] + t * Math.sqrt(L2);
+      if (heading != null) { const dh = Math.abs(((Math.atan2(dx, dy) - heading + 3 * Math.PI) % (2 * Math.PI)) - Math.PI); if (dh > 1.2) d += 40; }
+      if (near != null) { const ds = Math.abs(s - near); d += Math.min(ds, this.L - ds) > 400 ? 30 : 0; }
+      if (!best || d < best.d) best = { s, d };
+    }
+    return best;
+  }
+}
+
+// ----------------------------------------------------------------------------- setup
+export async function setupExplore({ map, D, three, onStatus }) {
+  const lat0 = D.origin.lat, lon0 = D.origin.lon, kx = 111320 * Math.cos(lat0 * Math.PI / 180);
+  const toLL = (x, y) => [lon0 + x / kx, lat0 + y / 110574];
+  const fromLL = (lon, lat) => [(lon - lon0) * kx, (lat - lat0) * 110574];
+  const scene = three.scene;
+  const loader = new GLTFLoader();
+  const models = {};
+  // flat-shaded like the rest of the map; never culled (these objects move every frame)
+  const flatten = (g) => { g.scene.traverse((o) => { if (!o.isMesh) return; const m = o.material; o.material = new THREE.MeshLambertMaterial({ color: m.color, map: m.map, vertexColors: m.vertexColors }); o.frustumCulled = false; }); return g; };
+  const getModel = async (k) => (models[k] ||= loader.loadAsync(CDN + EXPLORE_MODELS[k].slug + '.glb').then(flatten));
+
+  // buildings to bump into
+  const grid = new Map(), CELL = 30;
+  D.buildings.forEach((b) => {
+    const xs = b.f.filter((_, i) => i % 2 === 0), ys = b.f.filter((_, i) => i % 2 === 1);
+    for (let gx = Math.floor(Math.min(...xs) / CELL); gx <= Math.floor(Math.max(...xs) / CELL); gx++)
+      for (let gy = Math.floor(Math.min(...ys) / CELL); gy <= Math.floor(Math.max(...ys) / CELL); gy++) {
+        const k = gx + ',' + gy; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(b);
+      }
+  });
+  const blocked = (x, y) => (grid.get(Math.floor(x / CELL) + ',' + Math.floor(y / CELL)) || []).some((b) => pip(x, y, b.f));
+  const heightAt = (x, y) => { let h = 0; for (const b of grid.get(Math.floor(x / CELL) + ',' + Math.floor(y / CELL)) || []) if (b.h > h && pip(x, y, b.f)) h = b.h; return h; };
+  const allRoads = [...D.roads, ...D.paths];
+  function nearestStreet(x, y, kinds) {
+    let best = null;
+    for (const r of allRoads) {
+      if (kinds && !kinds.includes(r.k)) continue;
+      for (let i = 0; i < r.p.length; i += 3) { const d = Math.hypot(r.p[i] - x, r.p[i + 1] - y); if ((!best || d < best.d) && !blocked(r.p[i], r.p[i + 1])) best = { d, x: r.p[i], y: r.p[i + 1], h: i + 3 < r.p.length ? Math.atan2(r.p[i + 3] - r.p[i], r.p[i + 4] - r.p[i + 1]) : 0 }; }
+    }
+    return best;
+  }
+
+  // never leave the player inside a building (footpaths and car parks sometimes run under one in the map data)
+  function freeSpot(x, y) {
+    if (!blocked(x, y)) return null;
+    for (let r = 1; r <= 60; r += 1) for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * 2 * Math.PI, nx = x + Math.sin(a) * r, ny = y + Math.cos(a) * r;
+      if (!blocked(nx, ny)) return [nx, ny];
+    }
+    return null;
+  }
+  const unstick = () => { const f = freeSpot(st.x, st.y); if (f) { [st.x, st.y] = f; st.camX = st.camY = undefined; st.camH = null; } };
+
+  // ---------------------------------------------------------------- bus routes on the map
+  const bus = await (await fetch('data/bus.json', { cache: 'no-cache' })).json();
+  const routes = {};
+  for (const r of bus.routes) {
+    const v = r.variants[0], st = ROUTE_STYLE[r.id] || { color: r.color };
+    const pts = v.path.map(([lon, lat]) => fromLL(lon, lat));
+    const path = new Path(pts, Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 150);
+    let last = 0;
+    const stops = v.stops.map((s) => { const [x, y] = fromLL(s.lon, s.lat); const pr = path.project(x, y, null, last); last = pr.s; return { ...s, x, y, s: pr.s }; });
+    routes[r.id] = { ...r, color: st.color, path, stops, live: new Map() };
+  }
+  const fc = (features) => ({ type: 'FeatureCollection', features });
+  map.addSource('bus-routes', { type: 'geojson', data: fc(bus.routes.map((r) => ({ type: 'Feature', properties: { id: r.id, color: routes[r.id].color }, geometry: { type: 'LineString', coordinates: r.variants[0].path } }))) });
+  map.addSource('bus-stops', { type: 'geojson', data: fc(Object.values(routes).flatMap((r) => r.stops.map((s) => ({ type: 'Feature', properties: { name: s.name.replace(/^\(M\d?\)\s*/, '').replace(/^KL\d+\s+/, ''), route: r.id, color: r.color }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } })))) });
+  map.addLayer({ id: 'bus-route-casing', type: 'line', source: 'bus-routes', maxzoom: 17.3, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#fffcf3', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 3, 17, 9] } }, 'zone-label');
+  map.addLayer({ id: 'bus-route', type: 'line', source: 'bus-routes', maxzoom: 17.3, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.6, 17, 5], 'line-opacity': 0.85, 'line-offset': ['interpolate', ['linear'], ['zoom'], 14, 0, 17, ['match', ['get', 'id'], 'T815', 5, 0]] } }, 'zone-label');
+  map.addLayer({ id: 'bus-stop', type: 'circle', source: 'bus-stops', minzoom: 13.5, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 3, 18, 7], 'circle-color': '#fffcf3', 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 2.5 } });
+  map.addLayer({ id: 'bus-stop-label', type: 'symbol', source: 'bus-stops', minzoom: 16, layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 10, 'text-offset': [0, 1.2], 'text-anchor': 'top', 'text-transform': 'uppercase', 'text-max-width': 10 }, paint: { 'text-color': '#263c35', 'text-halo-color': '#fffcf3', 'text-halo-width': 2 } });
+
+  // ---------------------------------------------------------------- live buses
+  const recentre = (obj) => { const box = new THREE.Box3().setFromObject(obj), c = box.getCenter(new THREE.Vector3()); obj.position.set(-c.x, -box.min.y, -c.z); };
+  const busTemplate = getModel('bus').then((g) => {
+    recentre(g.scene);
+    const holder = new THREE.Group(); holder.add(g.scene); return holder;
+  });
+  const api = {};
+  const vehicles = new Map(); // id -> live bus
+  let lastPoll = 0, pollError = null;
+  async function poll() {
+    lastPoll = Date.now();
+    const feeds = [...new Set(Object.keys(routes).map((k) => ROUTE_STYLE[k].feed))];
+    try {
+      const lists = await Promise.all(feeds.map(async (f) => decodeVehicles(await (await fetch(RT + f, { cache: 'no-store' })).arrayBuffer())));
+      const seen = new Set();
+      for (const v of lists.flat()) {
+        const rk = Object.keys(routes).find((k) => ROUTE_STYLE[k].rid === v.route);
+        if (!rk) continue;
+        const r = routes[rk], [x, y] = fromLL(v.lon, v.lat), id = v.id || v.plate;
+        let b = vehicles.get(id);
+        const heading = v.speed > 3 && v.bearing ? (v.bearing * Math.PI) / 180 : null;
+        const pr = r.path.project(x, y, heading, b ? b.s : null);
+        if (pr.d > 90) continue; // in the depot or off the route
+        seen.add(id);
+        if (!b) {
+          const obj = (await busTemplate).clone(true);
+          obj.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.frustumCulled = false; } });
+          tint(obj, r.color);
+          scene.add(obj);
+          b = { id, route: rk, obj, marker: null, s: pr.s }; // no floating tag: the bus itself shows where it is
+          vehicles.set(id, b);
+        }
+        Object.assign(b, { plate: v.plate || id, sReport: pr.s, tReport: (v.ts || Date.now() / 1000) * 1000, v: Math.max(0, (v.speed || 0) / 3.6), trip: v.trip, raw: v });
+      }
+      for (const [id, b] of vehicles) if (!seen.has(id)) { scene.remove(b.obj); b.marker?.remove(); vehicles.delete(id); }
+      pollError = null;
+    } catch (err) { pollError = err; console.warn('GTFS-RT', err); }
+    onStatus?.(liveSummary());
+    renderBusList();
+  }
+  function tint(obj, color) {
+    const c = new THREE.Color(color);
+    obj.traverse((o) => { if (!o.isMesh) return; const m = o.material; const hsl = {}; m.color.getHSL(hsl); if (hsl.s > 0.25 && hsl.l > 0.2 && hsl.l < 0.85) m.color.lerp(c, 0.65); });
+  }
+  const liveSummary = () => Object.keys(routes).map((k) => `${k}: ${[...vehicles.values()].filter((b) => b.route === k).length} live`).join(' · ');
+  function stepVehicles(dt) {
+    const now = Date.now();
+    for (const b of vehicles.values()) {
+      const r = routes[b.route];
+      const age = Math.min((now - b.tReport) / 1000, 60);
+      let target = b.sReport + b.v * age;
+      let ds = target - b.s;
+      if (r.path.loop) ds = ((ds + r.path.L / 2) % r.path.L + r.path.L) % r.path.L - r.path.L / 2;
+      b.s += Math.abs(ds) > 150 ? ds : ds * Math.min(1, dt * 0.8) + b.v * dt * 0.2;
+      const p = r.path.at(b.s);
+      b.x = p.x; b.y = p.y; b.h = p.h;
+      b.obj.position.set(p.x, 0, -p.y);
+      b.obj.rotation.y = Math.PI - p.h;
+      b.marker?.setLngLat(toLL(p.x, p.y));
+    }
+  }
+
+  // ---------------------------------------------------------------- avatar
+  let student = null, car = null, mixer = null, actions = {}, currentAction = null;
+  async function ensureAvatars() {
+    if (!student) {
+      const g = await getModel('student');
+      student = g.scene; student.visible = false; scene.add(student);
+      mixer = new THREE.AnimationMixer(student);
+      for (const clip of g.animations) actions[clip.name] = mixer.clipAction(clip);
+      play('Idle');
+    }
+    if (!car) {
+      const g = await getModel('car');
+      car = new THREE.Group(); recentre(g.scene); car.add(g.scene); car.visible = false; scene.add(car);
+    }
+  }
+  function tintCar(hex) {
+    if (!car) return;
+    const c = new THREE.Color(hex);
+    car.traverse((o) => { if (!o.isMesh) return; o.userData.base ||= o.material.color.clone(); o.material.color.copy(o.userData.base); const hsl = {}; o.userData.base.getHSL(hsl); if (hsl.l > 0.35) o.material.color.multiply(c); });
+  }
+  function play(name) {
+    const a = actions[name];
+    if (!a || a === currentAction) return;
+    a.reset().fadeIn(0.2).play();
+    currentAction?.fadeOut(0.2);
+    currentAction = a;
+  }
+
+  // ---------------------------------------------------------------- explore state + loop
+  const st = { mode: null, x: 0, y: 0, h: 0, v: 0, camYaw: 0, zoomAdj: 0, ride: null, saved: null };
+  const keys = new Set();
+  addEventListener('keydown', (e) => { if (!st.mode || e.target.closest?.('input')) return; keys.add(e.key.toLowerCase()); if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(e.key.toLowerCase())) e.preventDefault(); });
+  addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+  addEventListener('keydown', (e) => {
+    if (!st.mode || e.key.toLowerCase() !== 'c' || e.target.closest?.('input')) return;
+    st.view = ((st.view || 0) + 1) % VIEWS.length;
+    $('#exView') && ($('#exView').textContent = `View: ${VIEWS[st.view].label} (C)`);
+  });
+  const pressed = (...ks) => ks.some((k) => keys.has(k));
+  let last = 0, raf = 0, idleRepaint = 0;
+
+  function frame(now) {
+    raf = requestAnimationFrame(frame);
+    const dt = Math.min((now - last) / 1000 || 0, 0.05); last = now;
+    stepVehicles(dt);
+    api.onFrame?.(dt, st);
+    if (sim) stepSim(dt);
+    if (Date.now() - lastPoll > POLL_MS) poll();
+    if (!st.mode) { if ((vehicles.size || sim) && now - idleRepaint > 200) { idleRepaint = now; map.triggerRepaint(); } return; }
+    const fwd = pressed('w', 'arrowup'), back = pressed('s', 'arrowdown'), left = pressed('a', 'arrowleft'), right = pressed('d', 'arrowright'), run = pressed('shift');
+    if (st.auto && (fwd || back || left || right)) { st.auto = null; removeRideBus(); setHud('You took over — use the keys to move. Open Directions again to resume.'); api.onAutoEnd?.(); }
+    if (st.auto) {
+      stepAuto(dt);
+    } else if (st.mode === 'walk') {
+      if (blocked(st.x, st.y)) unstick();                                           // got inside a building somehow: step out
+      const target = fwd ? (run ? 7.5 : 3.2) : back ? -1.8 : 0;
+      st.v += (target - st.v) * Math.min(1, dt * 6);
+      st.h += ((right ? 1 : 0) - (left ? 1 : 0)) * 1.9 * dt;
+      move(st.v * dt);
+      play(Math.abs(st.v) < 0.2 ? 'Idle' : st.v > 4.5 ? 'Run' : 'Walk');
+      if (currentAction) currentAction.timeScale = Math.max(0.6, Math.min(2.2, Math.abs(st.v) / (st.v > 4.5 ? 4.5 : 1.6)));
+      mixer?.update(dt);
+      student.position.set(st.x, 0, -st.y); student.rotation.y = Math.PI - st.h;
+    } else if (st.mode === 'drive') {
+      const acc = fwd ? 4 : back ? (st.v > 0.5 ? -9 : -2.5) : -Math.sign(st.v) * Math.min(Math.abs(st.v) / dt, 1.8);
+      st.v = Math.max(-5, Math.min(16.7, st.v + acc * dt)); // up to 60 km/h on campus
+      if (pressed(' ')) st.v *= Math.max(0, 1 - dt * 4);
+      st.h += ((right ? 1 : 0) - (left ? 1 : 0)) * Math.min(Math.abs(st.v) / 6, 1) * 1.1 * dt * Math.sign(st.v || 1);
+      move(st.v * dt, true);
+      car.position.set(st.x, 0, -st.y); car.rotation.y = Math.PI - st.h;
+    } else if (st.mode === 'bus') {
+      const b = st.ride.live ? vehicles.get(st.ride.id) : sim;
+      if (!b) { setHud(`The ${st.ride.route} bus left the live feed. Switch to another bus or get off.`); }
+      else { st.x = b.x; st.y = b.y; st.h = b.h; updateBusHud(b); }
+    }
+    // follow camera: eases round behind the player instead of turning with every keypress (less motion sickness)
+    const c = CAM[st.mode];
+    if (st.camH == null) { st.camH = st.h; st.camX = st.x; st.camY = st.y; }
+    const moving = Math.abs(st.v) > 0.5 || !!st.auto || st.mode === 'bus';
+    const follow = st.mode === 'drive' ? 2.2 : st.mode === 'bus' ? 1.6 : moving ? 1.6 : 0.25;   // how quickly the view catches up
+    let dh = ((st.h - st.camH + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+    const maxTurn = (75 * Math.PI / 180) * dt;                                          // never faster than 75°/s
+    st.camH += Math.max(-maxTurn, Math.min(maxTurn, dh * Math.min(1, dt * follow)));
+    if (moving && drag == null) st.camYaw *= 1 - Math.min(1, dt * 0.8);                // a dragged look-around eases back when moving
+    const look = st.camH + st.camYaw;
+    const tx = st.x + Math.sin(st.camH) * c.ahead, ty = st.y + Math.cos(st.camH) * c.ahead;
+    const k = Math.min(1, dt * 8);
+    st.camX += (tx - st.camX) * k; st.camY += (ty - st.camY) * k;
+    if (Math.hypot(tx - st.camX, ty - st.camY) > 40) { st.camX = tx; st.camY = ty; }       // jumped (new mode, got in a car)
+    const V = VIEWS[st.view || 0];
+    let pitch = Math.min(map.getMaxPitch(), Math.max(5, c.pitch + V.pitch)), zoom = c.zoom + V.zoom + st.zoomAdj;
+    // line of sight: if a building stands between the camera and the player, tilt the camera up over it.
+    // The tilt needed is worked out from the building heights (not by trial and error), so the view settles
+    // instead of bouncing between "blocked" and "clear"; it rises quickly and eases back down only after a pause.
+    if (st.mode !== 'walk' || V.id !== 'top') {
+      const H = map.getContainer().clientHeight;
+      const distAt = (z) => (0.5 * H / Math.tan((map.transform.fov || 36.87) * Math.PI / 360)) * (40075016.686 * Math.cos(lat0 * Math.PI / 180)) / (512 * Math.pow(2, z));
+      const eye = st.mode === 'walk' ? 1.5 : 1.8;
+      const samples = [];                                                              // obstacles behind the player: [distance, height]
+      const reach = distAt(zoom) * Math.sin(pitch * Math.PI / 180);
+      for (let d = 1.5; d < reach; d += 1.5) {
+        const h = heightAt(st.x - Math.sin(look) * d, st.y - Math.cos(look) * d);
+        if (h > eye) samples.push([d, h]);
+      }
+      // the steepest obstacle sets the tilt; a lower camera sits closer, so repeat a few times
+      let p2 = pitch, zIn = 0;
+      for (let it = 0; it < 4; it++) {
+        const horiz = distAt(zoom) * Math.sin(p2 * Math.PI / 180);
+        let need = 0;
+        for (const [d, h] of samples) if (d < horiz) need = Math.max(need, Math.atan2(h + 1 - eye, d) * 180 / Math.PI);
+        p2 = Math.min(pitch, 90 - need - 2);
+      }
+      const MINP = 10;
+      if (p2 < MINP) {                                                                 // a wall right behind: also move in closer
+        p2 = MINP;
+        const first = samples.find(([d, h]) => Math.atan2(h + 1 - eye, d) * 180 / Math.PI > 90 - MINP - 2);
+        if (first) zIn = Math.max(0, Math.min(3, Math.log2(distAt(zoom) * Math.sin(MINP * Math.PI / 180) / Math.max(0.8, first[0] * 0.8))));
+      }
+      const target = pitch - p2;
+      st.lift = st.lift || 0; st.zIn = st.zIn || 0; st.liftHold = st.liftHold || 0;
+      if (target > st.lift - 0.5) { st.liftHold = 0.8; st.lift += Math.min(target - st.lift, 90 * dt); }
+      else if ((st.liftHold -= dt) <= 0) st.lift -= Math.min(st.lift - target, 18 * dt);
+      st.zIn += (zIn - st.zIn) * Math.min(1, dt * (zIn > st.zIn ? 6 : 1.5));
+      pitch -= st.lift; zoom = Math.min(map.getMaxZoom(), zoom + st.zIn);
+    } else { st.lift = 0; st.zIn = 0; }
+    map.jumpTo({ center: toLL(st.camX, st.camY), bearing: (look * 180) / Math.PI, pitch, zoom });
+    $('#exSpeed').textContent = st.mode === 'bus' ? '' : `${Math.round(Math.abs(st.v) * 3.6)} km/h`;
+  }
+  function move(d, isCar) {
+    const nx = st.x + Math.sin(st.h) * d, ny = st.y + Math.cos(st.h) * d;
+    const r = isCar ? 1.6 : 0.4, ahead = (x, y) => { const px = x + Math.sin(st.h) * r * Math.sign(d || 1), py = y + Math.cos(st.h) * r * Math.sign(d || 1); return blocked(px, py) || !!api.obstacle?.(px, py, isCar); };
+    if (!ahead(nx, ny)) { st.x = nx; st.y = ny; }
+    else if (!ahead(nx, st.y)) st.x = nx;
+    else if (!ahead(st.x, ny)) st.y = ny;
+    else st.v *= isCar ? -0.2 : 0;
+  }
+
+  // ---------------------------------------------------------------- simulated bus (when none is live)
+  let sim = null;
+  async function startSim(rk) {
+    const r = routes[rk];
+    if (sim) scene.remove(sim.obj);
+    const obj = (await busTemplate).clone(true);
+    obj.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.frustumCulled = false; } });
+    tint(obj, r.color); scene.add(obj);
+    sim = { route: rk, obj, s: r.stops[0].s, v: 0, dwell: 6, plate: 'simulated' };
+  }
+  function stepSim(dt) {
+    const r = routes[sim.route];
+    const next = nextStop(r, sim.s);
+    let gap = next.s - sim.s; if (gap < 0) gap += r.path.L;
+    if (sim.dwell > 0) { sim.dwell -= dt; sim.v = 0; }
+    else {
+      const target = gap < 30 ? Math.max(2, gap / 3) : 9.5;
+      sim.v += (target - sim.v) * Math.min(1, dt * 1.5);
+      sim.s += sim.v * dt;
+      if (gap < 1.5) { sim.dwell = 8; sim.s = next.s + 1.6; }
+    }
+    const p = r.path.at(sim.s);
+    Object.assign(sim, { x: p.x, y: p.y, h: p.h });
+    sim.obj.position.set(p.x, 0, -p.y); sim.obj.rotation.y = Math.PI - p.h;
+  }
+  function nextStop(r, s) {
+    const L = r.path.L, ss = ((s % L) + L) % L;
+    return r.stops.find((x) => x.s > ss + 2) || r.stops[0];
+  }
+  function updateBusHud(b) {
+    const r = routes[b.route || st.ride.route], n = nextStop(r, b.s);
+    let gap = n.s - (((b.s % r.path.L) + r.path.L) % r.path.L); if (gap < 0) gap += r.path.L;
+    const name = n.name.replace(/^\(M\d?\)\s*/, '').replace(/^KL\d+\s+/, '');
+    const live = st.ride.live ? `Live · ${b.plate} · updated ${Math.round((Date.now() - b.tReport) / 1000)} s ago` : 'Simulated on the real route (no live bus right now)';
+    setHud(`<b style="color:${r.color}">${r.id}</b> ${esc(r.name)}<br>Next stop: <b>${esc(name)}</b> · ${gap < 1000 ? Math.round(gap) + ' m' : (gap / 1000).toFixed(1) + ' km'}<br><span class="muted">${live}</span>`);
+  }
+
+  // ---------------------------------------------------------------- follow a planned route (directions.js)
+  let rideBus = null;
+  const lerpAngle = (a, b, t) => a + ((((b - a) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI) * Math.min(1, t);
+  function removeRideBus() { if (rideBus) { scene.remove(rideBus); rideBus = null; } }
+  async function followPlan(plan) {
+    await enter(plan.mode === 'drive' ? 'drive' : 'walk');
+    st.auto = { plan, i: -1, speed: 1 };
+    if (plan.segs.some((x) => x.kind === 'bus')) {
+      removeRideBus();
+      rideBus = (await busTemplate).clone(true);
+      rideBus.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.frustumCulled = false; } });
+      tint(rideBus, routes[plan.route].color); rideBus.visible = false; scene.add(rideBus);
+    }
+    const first = plan.segs[0];
+    if (first.pts) { st.x = first.pts[0][0]; st.y = first.pts[0][1]; st.h = Math.atan2(first.pts[1][0] - first.pts[0][0], first.pts[1][1] - first.pts[0][1]); }
+    $('#exAuto').hidden = false;
+    nextSeg();
+  }
+  function setVis(kind) {
+    student.visible = kind === 'walk' || kind === 'wait';
+    car.visible = kind === 'drive';
+    if (rideBus) rideBus.visible = kind === 'bus';
+    st.mode = kind === 'drive' ? 'drive' : kind === 'bus' ? 'bus' : 'walk';
+    $('#exMode').textContent = { walk: 'Walking the route', wait: 'At the bus stop', drive: 'Driving the route', bus: 'On the bus' }[kind];
+  }
+  function nextSeg() {
+    const a = st.auto; a.i++;
+    const seg = a.plan.segs[a.i];
+    if (!seg) return finishAuto();
+    Object.assign(a, { seg, s: 0, t: 0, dwell: 0 });
+    if (seg.pts) a.path = new Path(seg.pts, false);
+    if (seg.kind === 'wait') { st.x = seg.stop.x; st.y = seg.stop.y; a.wait = Math.min(seg.time, 6); }
+    if (seg.kind === 'bus') { a.s = seg.s0; a.passed = new Set(); }
+    setVis(seg.kind);
+    autoHud();
+  }
+  function finishAuto() {
+    const to = st.auto.plan.steps.at(-1);
+    st.auto = null; removeRideBus();
+    st.mode = car.visible ? 'drive' : 'walk'; student.visible = st.mode === 'walk';
+    $('#exMode').textContent = 'Arrived';
+    $('#exAuto').hidden = true;
+    setHud(`<b>${esc(to.text.replace(/^(Arrive at|Walk .* to|Park near) /, 'You have arrived at '))}</b><br>Use the keys to look around, or open Directions for another trip.`);
+    api.onAutoEnd?.();
+  }
+  function stepAuto(dt) {
+    const a = st.auto, seg = a.seg, k = a.speed;
+    if (seg.kind === 'walk' || seg.kind === 'drive') {
+      const vmax = seg.kind === 'walk' ? 3.2 : 10;
+      st.v += (vmax - st.v) * Math.min(1, dt * 2);
+      a.s += st.v * k * dt;
+      const p = a.path.at(a.s);
+      st.x = p.x; st.y = p.y; st.h = lerpAngle(st.h, p.h, dt * 5 * k);
+      if (seg.kind === 'walk') {
+        play('Walk'); if (currentAction) currentAction.timeScale = Math.min(3, k);
+        mixer?.update(dt); student.position.set(st.x, 0, -st.y); student.rotation.y = Math.PI - st.h;
+      } else { car.position.set(st.x, 0, -st.y); car.rotation.y = Math.PI - st.h; }
+      if (a.s >= a.path.L) { st.v = 0; nextSeg(); } else autoHud();
+    } else if (seg.kind === 'wait') {
+      play('Idle'); mixer?.update(dt);
+      student.position.set(st.x, 0, -st.y);
+      a.t += dt * k;
+      if (a.t >= a.wait) nextSeg();
+    } else if (seg.kind === 'bus') {
+      const r = routes[seg.route];
+      if (a.dwell > 0) a.dwell -= dt * k;
+      else {
+        const left = seg.s1 - a.s, nextStopS = r.stops.map((x) => { let d = x.s - a.s; d = ((d % r.path.L) + r.path.L) % r.path.L; return a.s + d; }).filter((x) => x > a.s + 0.5 && x < seg.s1 - 0.5).sort((x, y) => x - y)[0];
+        const gap = Math.min(left, nextStopS != null ? nextStopS - a.s : Infinity);
+        const v = gap < 25 ? Math.max(2, gap / 2.5) : 9;
+        a.s += Math.min(v * k * dt, gap + 0.01);
+        if (nextStopS != null && a.s >= nextStopS - 0.5 && !a.passed.has(nextStopS)) { a.passed.add(nextStopS); a.dwell = 4; }
+      }
+      const p = r.path.at(a.s);
+      st.x = p.x; st.y = p.y; st.h = lerpAngle(st.h, p.h, dt * 4 * k);
+      rideBus.position.set(p.x, 0, -p.y); rideBus.rotation.y = Math.PI - p.h;
+      if (a.s >= seg.s1 - 0.3) { removeRideBus(); nextSeg(); } else autoHud();
+    }
+  }
+  const nmStop = (s) => s.name.replace(/^\(M\d?\)\s*/, '').replace(/^KL\d+\s+/, '');
+  const fmtD = (m) => (m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`);
+  function autoHud() {
+    const a = st.auto, seg = a.seg;
+    let html = '';
+    if (seg.pts) {
+      const stp = (seg.steps || []).filter((x) => x.at > a.s + 3)[0], cur = (seg.steps || []).filter((x) => x.at <= a.s + 3).at(-1);
+      html = stp ? `In <b>${fmtD(stp.at - a.s)}</b>: ${esc(stp.text)}` : `${esc(cur ? cur.text : 'Follow the route')} · <b>${fmtD(a.path.L - a.s)}</b> to go`;
+      if (seg.kind === 'walk' && a.i < a.plan.segs.length - 1) html += `<br><span class="muted">then the bus at ${esc(nmStop(a.plan.segs[a.i + 1].stop))}</span>`;
+    } else if (seg.kind === 'wait') {
+      html = `Waiting for <b style="color:${routes[seg.route].color}">${seg.route}</b> at ${esc(nmStop(seg.stop))} — real wait about ${Math.max(1, Math.round(seg.time / 60))} min (skipped)`;
+    } else if (seg.kind === 'bus') {
+      const r = routes[seg.route], n = nextStop(r, a.s), left = seg.s1 - a.s;
+      html = `<b style="color:${r.color}">${r.id}</b> · next stop <b>${esc(nmStop(n))}</b><br>Get off at <b>${esc(nmStop(seg.alight))}</b> · ${fmtD(left)}`;
+    }
+    setHud(html);
+  }
+
+  // ---------------------------------------------------------------- HUD
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const hud = document.createElement('div');
+  hud.className = 'explore-hud'; hud.hidden = true;
+  hud.innerHTML = `
+    <div class="ex-top"><div class="micro rust" id="exMode">Explore</div><span class="metric" id="exSpeed"></span><button class="button" id="exView" title="Change view (C)">View: Chase (C)</button>
+      <button class="button" id="exExit">Exit</button></div>
+    <div class="ex-tabs">
+      <button data-ex="walk">Walk</button><button data-ex="drive">Drive</button>
+      ${Object.keys(routes).map((k) => `<button data-ex="bus:${k}"><i style="background:${routes[k].color}"></i>Ride ${k}</button>`).join('')}
+    </div>
+    <p class="ex-info" id="exInfo"></p>
+    <div class="ex-auto" id="exAuto" hidden><span class="micro muted">Speed</span>
+      <button data-speed="1" class="on">1×</button><button data-speed="4">4×</button><button data-speed="12">12×</button>
+      <button id="exStopRoute">Stop route</button></div>
+    <div class="ex-pad" id="exPad">
+      <button data-k="arrowleft">◀</button><button data-k="arrowup">▲</button><button data-k="arrowright">▶</button>
+      <button data-k="arrowdown">▼</button><button data-k="shift" id="exRun">Run</button>
+    </div>`;
+  document.getElementById('workspace').appendChild(hud);
+  const setHud = (html) => { $('#exInfo').innerHTML = html; };
+  hud.querySelectorAll('[data-k]').forEach((b) => {
+    const k = b.dataset.k;
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); keys.add(k); b.setPointerCapture(e.pointerId); });
+    const up = () => keys.delete(k);
+    b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
+  });
+  hud.querySelectorAll('[data-ex]').forEach((b) => (b.onclick = () => { st.auto = null; removeRideBus(); $('#exAuto').hidden = true; const [m, r] = b.dataset.ex.split(':'); enter(m, r); }));
+  hud.querySelectorAll('[data-speed]').forEach((b) => (b.onclick = () => { if (st.auto) st.auto.speed = +b.dataset.speed; hud.querySelectorAll('[data-speed]').forEach((x) => x.classList.toggle('on', x === b)); }));
+  $('#exStopRoute').onclick = () => { st.auto = null; removeRideBus(); $('#exAuto').hidden = true; setHud('Route stopped. Use the keys to move.'); api.onAutoEnd?.(); };
+  $('#exExit').onclick = () => exit();
+  $('#exView').onclick = () => { st.view = ((st.view || 0) + 1) % VIEWS.length; $('#exView').textContent = `View: ${VIEWS[st.view].label} (C)`; };
+
+  // drag to look around, wheel to move the camera in and out
+  const cv = map.getCanvas();
+  let drag = null;
+  cv.addEventListener('pointerdown', (e) => { if (st.mode) drag = e.clientX; });
+  addEventListener('pointerup', () => (drag = null));
+  addEventListener('pointermove', (e) => { if (st.mode && drag != null) { st.camYaw += (e.clientX - drag) * 0.006; drag = e.clientX; } });
+  cv.addEventListener('wheel', (e) => { if (!st.mode) return; e.preventDefault(); st.zoomAdj = Math.max(-2.5, Math.min(1.2, st.zoomAdj - e.deltaY * 0.002)); }, { passive: false });
+
+  const handlers = ['dragPan', 'dragRotate', 'scrollZoom', 'touchZoomRotate', 'doubleClickZoom', 'keyboard', 'touchPitch'];
+  async function enter(mode, rk, opts = {}) {
+    if (!st.mode) {
+      const c = map.getCenter();
+      st.saved = { center: c, zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() };
+      [st.x, st.y] = fromLL(c.lng, c.lat);
+      handlers.forEach((h) => map[h].disable());
+      map.setMaxPitch(80);
+      document.body.classList.add('exploring');
+      three.setStreetView?.(true);
+    }
+    hud.hidden = false;
+    hud.querySelectorAll('[data-ex]').forEach((b) => b.classList.toggle('on', b.dataset.ex === (rk ? `${mode}:${rk}` : mode)));
+    $('#exMode').textContent = 'Loading…';
+    await ensureAvatars();
+    // leaving the bus: step off where it is
+    if (st.mode === 'bus' && mode !== 'bus') { st.x += Math.cos(st.h) * 3; st.y -= Math.sin(st.h) * 3; }
+    st.mode = mode; st.v = 0; st.camYaw = 0; st.zoomAdj = 0; st.camH = null;
+    student.visible = mode === 'walk'; car.visible = mode === 'drive';
+    $('#exPad').hidden = mode === 'bus'; $('#exRun').hidden = mode !== 'walk';
+    if (mode === 'walk') {
+      if (opts.at) Object.assign(st, opts.at);
+      if (blocked(st.x, st.y)) { const n = nearestStreet(st.x, st.y); if (n) Object.assign(st, { x: n.x, y: n.y, h: n.h }); }
+      unstick();
+      $('#exMode').textContent = 'On foot';
+      setHud('W / ↑ walk · S / ↓ back · A D / ← → turn · hold Shift to run · drag to look around · scroll to zoom');
+    } else if (mode === 'drive') {
+      if (opts.at) Object.assign(st, opts.at);
+      else { const n = nearestStreet(st.x, st.y, ['primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'service', 'living_street']); if (n) Object.assign(st, { x: n.x, y: n.y, h: n.h }); }
+      unstick();
+      if (opts.colour) tintCar(opts.colour);
+      $('#exMode').textContent = 'Driving';
+      setHud('W / ↑ accelerate · S / ↓ brake and reverse · A D / ← → steer · Space handbrake · C change view. Malaysia drives on the left.');
+    } else {
+      const r = routes[rk];
+      const live = [...vehicles.values()].filter((b) => b.route === rk);
+      if (live.length) {
+        live.sort((a, b) => Math.hypot(a.x - st.x, a.y - st.y) - Math.hypot(b.x - st.x, b.y - st.y));
+        st.ride = { live: true, id: live[0].id, route: rk };
+      } else { await startSim(rk); st.ride = { live: false, route: rk }; }
+      $('#exMode').textContent = `Riding ${r.id}`;
+    }
+    if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
+  }
+  function exit() {
+    if (st.auto) { st.auto = null; removeRideBus(); $('#exAuto').hidden = true; api.onAutoEnd?.(); }
+    st.mode = null; hud.hidden = true; keys.clear();
+    if (student) student.visible = false;
+    if (car) car.visible = false;
+    if (sim && !st.keepSim) { scene.remove(sim.obj); sim = null; }
+    handlers.forEach((h) => map[h].enable());
+    map.setMaxPitch(70);
+    document.body.classList.remove('exploring');
+    three.setStreetView?.(false);
+    if (st.saved) map.flyTo({ ...st.saved, duration: 1200 });
+  }
+
+  // bus card for a clicked live bus
+  function showBusCard(id) {
+    const b = vehicles.get(id); if (!b) return;
+    const r = routes[b.route], n = nextStop(r, b.s);
+    const html = `<div class="micro rust">Live bus · ${esc(r.id)}</div><h3>${esc(r.name)}</h3>
+      <div class="tags"><span class="tag"><i style="background:${r.color}"></i>${esc(b.plate)}</span></div>
+      <dl><dt>Speed</dt><dd>${Math.round(b.v * 3.6)} km/h</dd><dt>Next stop</dt><dd>${esc(n.name.replace(/^\(M\d?\)\s*/, '').replace(/^KL\d+\s+/, ''))}</dd>
+      <dt>Updated</dt><dd>${Math.round((Date.now() - b.tReport) / 1000)} s ago</dd></dl>
+      <div class="actions"><button class="button" id="rideThis">Ride this bus</button></div>
+      <p class="hint">Live positions: Prasarana GTFS Realtime via data.gov.my</p>`;
+    $('#infoBody').innerHTML = html; $('#info').hidden = false;
+    $('#rideThis').onclick = async () => { $('#info').hidden = true; await enter('bus', b.route); st.ride = { live: true, id, route: b.route }; };
+  }
+  function renderBusList() {
+    const el = $('#busList'); if (!el) return;
+    el.innerHTML = Object.values(routes).map((r) => {
+      const live = [...vehicles.values()].filter((b) => b.route === r.id);
+      return `<li><i style="background:${r.color}"></i><b>${r.id}</b> ${esc(r.name)}<small>${live.length ? live.length + ' live' : 'none live'}</small></li>`;
+    }).join('') + (pollError ? '<li class="muted">Live feed unavailable right now</li>' : '');
+  }
+
+  poll();
+  if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
+  Object.assign(api, { enter, exit, followPlan, routes, vehicles, models: EXPLORE_MODELS, state: st, setHud, blocked, getCar: () => car, getAvatar: () => student });
+  return api;
+}
