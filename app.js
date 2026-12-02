@@ -284,6 +284,7 @@ function renderInfo() {
   if (b) html += `<a class="button" href="https://www.openstreetmap.org/${b.id}" target="_blank" rel="noopener">OpenStreetMap ↗</a>`;
   html += `<button class="button primary" id="dirToHere">Directions to here</button><button class="button" id="dirFromHere">From here</button>`;
   html += `<a class="button" href="https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(6)},${lon.toFixed(6)}" target="_blank" rel="noopener">Google Maps ↗</a></div>`;
+  if (window.__um?.explore) html += `<div class="start-here"><span class="micro muted">Start here in 3D</span><div class="start-btns">${[['walk', 'Walk'], ['bike', 'Bike'], ['drive', 'Drive']].map(([m, t]) => `<button class="button" data-start="${m}">${t}</button>`).join('')}</div></div>`;
   if (current.fromList && listState) html = `<button class="button back" id="backToList">‹ Back to ${esc(listState.title)}</button>` + html;
   $('#infoBody').innerHTML = html;
   $('#info').hidden = false;
@@ -301,8 +302,17 @@ function renderInfo() {
   const here = { label: l ? l.en : b && b.n ? (b.code ? b.code + ' · ' : '') + b.n : 'Selected building', x: (b ? b.c : l.c)[0], y: (b ? b.c : l.c)[1] };
   const dirs = window.__um?.directions;
   $('#dirToHere').onclick = () => (dirs ? dirs.open({ to: here }) : null);
+  $('#infoBody').querySelectorAll('[data-start]').forEach((btn) => (btn.onclick = () => startAt(btn.dataset.start, here.x, here.y)));
   $('#dirFromHere').onclick = () => (dirs ? dirs.open({ from: here }) : null);
   if (!dirs) { $('#dirToHere').disabled = true; $('#dirFromHere').disabled = true; }
+}
+// explore from a chosen place: the map centres on it and the player starts on the nearest path or road
+function startAt(mode, x, y) {
+  const ex = window.__um?.explore; if (!ex) return;
+  closeInfo();
+  for (const d of DROPS) if ($(d)) $(d).hidden = true;
+  map.jumpTo({ center: toLL(x, y) });
+  ex.enter(mode);
 }
 function closeInfo() { current = null; listState = null; highlight(null); three?.highlightFloor?.(null); focusRoute(null); $('#info').hidden = true; }
 
@@ -764,6 +774,13 @@ async function load3D() {
       const [m, r] = li.dataset.ex.split(':'); closeInfo(); ex.enter(m, r);
     };
     $('#exBtn').onclick = (e) => { e.stopPropagation(); toggleDrop('#exMenu'); };
+    // while the Explore menu is open, a pin in the middle of the map shows where Walk, Bike and Drive will start
+    const pin = document.createElement('div'); pin.id = 'startPin'; pin.hidden = true;
+    pin.innerHTML = '<span class="start-pin-lbl">You start here</span><svg viewBox="0 0 24 32" aria-hidden="true"><path d="M12 1C6 1 1.5 5.4 1.5 11c0 7.6 10.5 20 10.5 20s10.5-12.4 10.5-20C22.5 5.4 18 1 12 1Z"/><circle cx="12" cy="11" r="4"/></svg>';
+    $('#map').appendChild(pin);
+    const syncPin = () => { pin.hidden = $('#exMenu').hidden || document.body.classList.contains('exploring'); };
+    new MutationObserver(syncPin).observe($('#exMenu'), { attributes: true, attributeFilter: ['hidden'] });
+    new MutationObserver(syncPin).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     ($('#modelCredits') || {}).innerHTML += ' People and vehicles: ' + Object.values(EXPLORE_MODELS).map((a) => `<a href="https://polyfork.dev/asset/${a.slug}" target="_blank" rel="noopener">${esc(a.name)}</a>`).join(' · ') + ' by Polyfork (CC BY 4.0).';
   } catch (err) {
     console.error('3D layer failed', err);

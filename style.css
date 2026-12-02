@@ -481,3 +481,16 @@ body:not(.exploring) #exPlace { display: none; }
 /* the logo: a map pin with a small campus inside it; the pin lightens on the dark theme */
 .brand-pin { fill: #46616b; }
 :root[data-theme="dark"] .brand-pin { fill: #7aa0a8; }
+
+/* start in 3D from a building card, and the pin that shows where Explore starts */
+.info .start-here { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--rule); }
+.info .start-btns { display: flex; gap: 6px; margin-top: 6px; }
+.info .start-btns .button { flex: 1; justify-content: center; }
+#startPin { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -100%); z-index: 4; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; }
+#startPin[hidden] { display: none; }
+#startPin svg { width: 26px; height: 34px; filter: drop-shadow(0 2px 3px rgba(20, 30, 28, .3)); }
+#startPin svg path { fill: var(--teal); stroke: #fffcf3; stroke-width: 1.5; }
+#startPin svg circle { fill: #fffcf3; }
+.start-pin-lbl { padding: 3px 9px; border-radius: 999px; background: var(--panel); border: 1px solid var(--rule); color: var(--ink);
+  font: 600 11px/1.3 var(--sans); white-space: nowrap; box-shadow: 0 2px 6px rgba(20, 30, 28, .15); }
