@@ -754,7 +754,7 @@ async function load3D() {
     }).join('');
     console.info('3D instances', JSON.stringify(three.counts));
     // explore mode + bus routes with live positions
-    const { setupExplore, EXPLORE_MODELS } = await import('./explore.js?v=69');
+    const { setupExplore, EXPLORE_MODELS } = await import('./explore.js?v=71');
     const ex = await setupExplore({ map, D, three });
     window.__um.explore = ex;
     // directions: A → B on foot, by car or by bus

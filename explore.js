@@ -17,7 +17,7 @@ const ROUTE_STYLE = { T789: { color: '#008716', feed: 'rapid-bus-kl', rid: 'T789
 const RT = 'https://api.data.gov.my/gtfs-realtime/vehicle-position/prasarana/?category=';
 const POLL_MS = 20000;
 // dist: metres from the camera to the point it looks at (close over the shoulder for walking, further back in a bus)
-const CAM = { walk: { pitch: 74, dist: 8, ahead: 1.2 }, bike: { pitch: 72, dist: 10, ahead: 2 }, drive: { pitch: 66, dist: 16, ahead: 4 }, bus: { pitch: 64, dist: 26, ahead: 6 } };
+const CAM = { walk: { pitch: 74, dist: 8, ahead: 0 }, bike: { pitch: 72, dist: 10, ahead: 0.5 }, drive: { pitch: 66, dist: 16, ahead: 4 }, bus: { pitch: 64, dist: 26, ahead: 6 } };
 // C cycles these views; each scales the mode's own camera
 const ZMAX = 22.4;   // MapLibre 4.7's terrain throws ("out of range source coordinates for DEM data") further in
 const VIEWS = [{ id: 'chase', label: 'Chase', pitch: 0, zoom: 0 }, { id: 'high', label: 'High', pitch: -18, zoom: -1.0 }, { id: 'top', label: 'Top', pitch: -55, zoom: -2.2 }];
@@ -482,7 +482,9 @@ export async function setupExplore({ map, D, three, onStatus }) {
     if (Math.hypot(tx - st.camX, ty - st.camY) > 40) { st.camX = tx; st.camY = ty; }       // jumped (new mode, got in a car)
     const V = VIEWS[st.view || 0];
     // a wider lens on foot and on a bike: the camera comes close without zooming past what the terrain allows
-    const fovWant = (st.mode === 'walk' || st.mode === 'bike') && V.id !== 'top' ? 58 : 36.87;
+    // (about 80° across on a wide screen, up to 58° tall on a narrow one, so wide windows don't stretch the ground)
+    const aspect = map.getContainer().clientWidth / Math.max(1, map.getContainer().clientHeight);
+    const fovWant = (st.mode === 'walk' || st.mode === 'bike') && V.id !== 'top' ? Math.min(58, Math.max(40, 2 * Math.atan(Math.tan(40 * Math.PI / 180) / aspect) * 180 / Math.PI)) : 36.87;
     if (Math.abs((map.transform.fov || 36.87) - fovWant) > 0.05) map.transform.fov = (map.transform.fov || 36.87) + (fovWant - (map.transform.fov || 36.87)) * Math.min(1, dt * 4);
     const H0 = map.getContainer().clientHeight, fov0 = (map.transform.fov || 36.87) * Math.PI / 360;
     const zoomFor = (d) => Math.log2((0.5 * H0 / Math.tan(fov0)) * 40075016.686 * Math.cos(lat0 * Math.PI / 180) / (512 * d));   // the same distance on any screen
@@ -540,8 +542,12 @@ export async function setupExplore({ map, D, three, onStatus }) {
       pitch -= Math.max(0, st.slopeP);
     }
     // the character sits low in the frame (as in a chase camera) so the street ahead fills the view
-    const padTop = V.id === 'top' ? 0 : Math.round(H0 * (st.mode === 'walk' ? 0.34 : st.mode === 'bike' ? 0.3 : 0.2));
+    // the camera aims at the player's own feet, placed about 60 % down the screen, clear of the controls below
+    const padTop = V.id === 'top' ? 0 : Math.round(H0 * (st.mode === 'walk' ? 0.2 : st.mode === 'bike' ? 0.18 : 0.12));
     zoom = Math.min(ZMAX, zoom);
+    // MapLibre stops following the ground under the centre while a camera animation runs (freezeElevation); one
+    // cut short by entering explore mode leaves it frozen, and the close camera then frames the player metres off
+    if (map._elevationFreeze) map._elevationFreeze = false;
     map.jumpTo({ center: toLL(st.camX, st.camY), bearing: (look * 180) / Math.PI, pitch, zoom, padding: { top: padTop, bottom: 0, left: 0, right: 0 } });
     setFocus(st.x, st.y);
     $('#exSpeed').textContent = st.mode === 'bus' ? '' : `${Math.round(Math.abs(st.v) * 3.6)} km/h`;
@@ -810,6 +816,7 @@ export async function setupExplore({ map, D, three, onStatus }) {
   const handlers = ['dragPan', 'dragRotate', 'scrollZoom', 'touchZoomRotate', 'doubleClickZoom', 'keyboard', 'touchPitch'];
   async function enter(mode, rk, opts = {}) {
     if (!st.mode) {
+      map.stop();                                                    // end any fly-to still running (see the frame loop)
       const c = map.getCenter();
       st.saved = { center: c, zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() };
       [st.x, st.y] = fromLL(c.lng, c.lat);
