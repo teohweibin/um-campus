@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@300..700&display=swap">
-<link rel="stylesheet" href="style.css?v=65">
+<link rel="stylesheet" href="style.css?v=66">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script type="importmap">
@@ -147,6 +147,11 @@
   <feGaussianBlur in="n" stdDeviation="2.5" result="s"/>
   <feDisplacementMap in="SourceGraphic" in2="s" scale="26" xChannelSelector="R" yChannelSelector="G"/>
 </filter></svg>
+<script>
+// no right-click menu (Save image / Copy image) and no dragging images out; text fields keep their menu
+document.addEventListener('contextmenu', function (e) { if (!e.target.closest('input, textarea, [contenteditable]')) e.preventDefault(); });
+document.addEventListener('dragstart', function (e) { if (e.target.closest && e.target.closest('img, canvas, svg, a')) e.preventDefault(); });
+</script>
 <script>
 (function () {
   var b = navigator.userAgentData && navigator.userAgentData.brands;

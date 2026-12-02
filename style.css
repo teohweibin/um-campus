@@ -676,3 +676,6 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline-color: var(
   font: 500 9.5px/1.4 var(--ui); letter-spacing: .12em; color: var(--muted); background: var(--panel); border: 1px solid var(--line); pointer-events: none; white-space: nowrap; }
 body.exploring .scale { display: none; }
 @media (max-width: 680px) { .minimap { width: 118px; height: 118px; left: 10px; top: 162px; }   /* below the place banner */ }
+
+/* phones: no long-press "Save image" sheet on the map and pictures */
+img, canvas, svg { -webkit-touch-callout: none; -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }
