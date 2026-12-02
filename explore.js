@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { elev, setFocus } from './terrain.js?v=4';
+import { shinyModel } from './pbr.js?v=3';
 
 const CDN = 'https://polyfork.dev/cdn/';
 export const EXPLORE_MODELS = {
@@ -138,7 +139,8 @@ export async function setupExplore({ map, D, three, onStatus }) {
   const models = {};
   // flat-shaded like the rest of the map; never culled (these objects move every frame)
   const flatten = (g) => { g.scene.traverse((o) => { if (!o.isMesh) return; const m = o.material; o.material = new THREE.MeshLambertMaterial({ color: m.color, map: m.map, vertexColors: m.vertexColors }); o.frustumCulled = false; }); return g; };
-  const getModel = async (k) => (models[k] ||= loader.loadAsync(CDN + EXPLORE_MODELS[k].slug + '.glb').then(flatten));
+  // the player's car, bus and bike get paint, glass, rubber and metal (pbr.js); the student keeps plain colours
+  const getModel = async (k) => (models[k] ||= loader.loadAsync(CDN + EXPLORE_MODELS[k].slug + '.glb').then((g) => (k === 'student' ? flatten(g) : (shinyModel(g.scene), g))));
 
   // buildings to bump into
   const grid = new Map(), CELL = 30;
@@ -205,7 +207,7 @@ export async function setupExplore({ map, D, three, onStatus }) {
   map.addLayer({ id: 'bus-route-casing', type: 'line', source: 'bus-routes', maxzoom: 17.3, filter: isBus, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#fffcf3', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 3, 17, 9] } }, 'zone-label');
   map.addLayer({ id: 'bus-route', type: 'line', source: 'bus-routes', maxzoom: 17.3, filter: isBus, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.6, 17, 5], 'line-opacity': 0.85, 'line-offset': ['interpolate', ['linear'], ['zoom'], 14, 0, 17, ['match', ['get', 'id'], 'T815', 5, 0]] } }, 'zone-label');
   map.addLayer({ id: 'bus-stop', type: 'circle', source: 'bus-stops', minzoom: 13.5, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 3, 18, 7], 'circle-color': '#fffcf3', 'circle-stroke-color': ['get', 'color'], 'circle-stroke-width': 2.5 } });
-  map.addLayer({ id: 'bus-stop-label', type: 'symbol', source: 'bus-stops', minzoom: 16, layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 10, 'text-offset': [0, 1.2], 'text-anchor': 'top', 'text-transform': 'uppercase', 'text-max-width': 10 }, paint: { 'text-color': '#263c35', 'text-halo-color': '#fffcf3', 'text-halo-width': 2 } });
+  map.addLayer({ id: 'bus-stop-label', type: 'symbol', source: 'bus-stops', minzoom: 16, layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 10, 'text-offset': [0, 1.2], 'text-anchor': 'top', 'text-transform': 'uppercase', 'text-max-width': 10 }, paint: { 'text-color': '#1c2738', 'text-halo-color': '#fffcf3', 'text-halo-width': 2 } });
 
   // ---------------------------------------------------------------- UM shuttle timetable (Kuala Lumpur time, UTC+8)
   function setupTimetable(r) {
@@ -485,6 +487,7 @@ export async function setupExplore({ map, D, three, onStatus }) {
     // (about 80° across on a wide screen, up to 58° tall on a narrow one, so wide windows don't stretch the ground)
     const aspect = map.getContainer().clientWidth / Math.max(1, map.getContainer().clientHeight);
     const fovWant = (st.mode === 'walk' || st.mode === 'bike') && V.id !== 'top' ? Math.min(58, Math.max(40, 2 * Math.atan(Math.tan(40 * Math.PI / 180) / aspect) * 180 / Math.PI)) : 36.87;
+    if (map.transform.lngRange) { st.bounds = st.bounds || map.getMaxBounds(); map.setMaxBounds(null); }   // no edge while exploring (an animation's copy of the camera can bring it back)
     if (Math.abs((map.transform.fov || 36.87) - fovWant) > 0.05) map.transform.fov = (map.transform.fov || 36.87) + (fovWant - (map.transform.fov || 36.87)) * Math.min(1, dt * 4);
     const H0 = map.getContainer().clientHeight, fov0 = (map.transform.fov || 36.87) * Math.PI / 360;
     const zoomFor = (d) => Math.log2((0.5 * H0 / Math.tan(fov0)) * 40075016.686 * Math.cos(lat0 * Math.PI / 180) / (512 * d));   // the same distance on any screen
@@ -822,6 +825,7 @@ export async function setupExplore({ map, D, three, onStatus }) {
       [st.x, st.y] = fromLL(c.lng, c.lat);
       handlers.forEach((h) => map[h].disable());
       map.setMaxPitch(80);
+      st.bounds = st.bounds || map.getMaxBounds(); map.setMaxBounds(null);   // the chase camera may look past the edge (kept if enter runs twice)
       document.body.classList.add('exploring'); streetLabels(false); placeName = '';
       three.setStreetView?.(true);
     }
@@ -886,6 +890,14 @@ export async function setupExplore({ map, D, three, onStatus }) {
     document.body.classList.remove('exploring'); streetLabels(true); placeEl.classList.remove('on');
     three.setStreetView?.(false);
     map.transform.fov = 36.87;
+    // the bounds come back once the camera is home and still. Not during the fly: MapLibre animates on a copy
+    // of the camera state, and its next frame would put the old (unbounded) copy back. Listen first, as a fly
+    // with no animation ends at once.
+    if (st.bounds) {
+      const bd = st.bounds; st.bounds = null;
+      const put = () => { if (map.isMoving() || st.mode) return; map.off('moveend', put); map.setMaxBounds(bd); };
+      map.on('moveend', put);
+    }
     if (st.saved) map.flyTo({ ...st.saved, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 1200 });
   }
 

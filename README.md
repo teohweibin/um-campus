@@ -39,6 +39,7 @@ It can also be published as-is with GitHub Pages, Netlify or Vercel.
 |---|---|
 | `index.html`, `style.css` | Page layout and styles |
 | `favicon.svg` | Site icon: a map pin with a small campus inside |
+| `textures/` | Wall and roof textures (plaster, concrete) and their normal maps, from ambientCG (CC0) |
 | `app.js` | Map, search, info cards, legend, Field notes, light and dark mode |
 | `scene3d.js`, `landmarks.js`, `styles.js` | 3D campus buildings, landmarks, faculty styles, vegetation |
 | `explore.js` | Walk, drive and bus modes, camera, live buses |
@@ -67,6 +68,7 @@ The website's code and design are © 2026 teohweibin, all rights reserved: pleas
 | [Prasarana via data.gov.my](https://developer.data.gov.my/realtime-api/gtfs-realtime) | Bus routes, stops and live positions | CC BY 4.0 |
 | [Universiti Malaya, Office of the Chief Facility Officer](https://jpphb.um.edu.my/transport) | UM shuttle route chart and timetable (October 2024) | Published by the university |
 | [Polyfork](https://polyfork.dev) | 3D models of trees, plants, street furniture, vehicles and people (loaded from Polyfork's site, not stored here) | CC BY 4.0 |
+| [ambientCG](https://ambientcg.com) | Wall and roof textures on campus buildings: Painted Plaster 017 and Concrete 034, resized (`textures/`) | CC0 1.0 |
 
 The files in `data/` are derived from the OpenStreetMap database and are available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 

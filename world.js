@@ -8,6 +8,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { TERR_GLSL } from './terrain.js?v=4';
+import { addSurfaces, surfaceMaterial, setSurfacesNight, setSurfacesWet } from './pbr.js?v=3';
+import { detailStreets } from './ground.js?v=6';
 
 const CDN = 'https://polyfork.dev/cdn/';
 export const WORLD_MODELS = {
@@ -45,7 +47,7 @@ const CAR_COLOURS = [['#f4f4f2', 30], ['#c9ccd0', 24], ['#8c9196', 10], ['#2b2d3
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
 const SIDEWALK = new Set(['primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'primary_link', 'secondary_link', 'tertiary_link', 'living_street']);
 const FOOT = new Set(['footway', 'path', 'pedestrian', 'steps', 'corridor', 'track', 'cycleway']);
-const COL = { asphalt: '#73767c', asphaltMinor: '#7e8186', walk: '#cdc4b4', kerbW: '#f2f0ea', kerbB: '#2b2b2b', kerb: '#b9b3a6', mark: '#f4f2ea', yellow: '#e8c23a',
+const COL = { asphalt: '#9a9da2', asphaltMinor: '#a3a6aa', walk: '#cdc4b4', kerbW: '#f2f0ea', kerbB: '#2b2b2b', kerb: '#b9b3a6', mark: '#f4f2ea', yellow: '#e8c23a',
   drain: '#6f7a7c', drainEdge: '#cfc9bd', fence: '#8f989c', wall: '#d8cfbf', rail: '#b8bdc0', roof: '#4f6b78', post: '#e6e1d6' };
 
 let seed = 99173;
@@ -114,7 +116,11 @@ function paintable(geo) {
 }
 function tintedGeo(src, light, hex) {
   const g = src.clone(), c = g.attributes.color.clone(), col = new THREE.Color(hex).convertSRGBToLinear();
-  for (let v = 0; v < c.count; v++) if (light[v]) { const l = (c.getX(v) + c.getY(v) + c.getZ(v)) / 3; c.setXYZ(v, col.r * Math.min(1, l * 1.25), col.g * Math.min(1, l * 1.25), col.b * Math.min(1, l * 1.25)); }
+  // the model's own body shading (its light parts average about 0.3) scaled up to 1, so a white car comes out
+  // white rather than grey, while the panel-to-panel shading stays
+  let sum = 0, n = 0; for (let v = 0; v < c.count; v++) if (light[v]) { sum += (c.getX(v) + c.getY(v) + c.getZ(v)) / 3; n++; }
+  const k = n ? 0.92 / (sum / n) : 1.25;
+  for (let v = 0; v < c.count; v++) if (light[v]) { const l = (c.getX(v) + c.getY(v) + c.getZ(v)) / 3, f = Math.min(1, l * k); c.setXYZ(v, col.r * f, col.g * f, col.b * f); }
   g.setAttribute('color', c);
   return g;
 }
@@ -126,7 +132,7 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
   const fromLL = (lon, lat) => [(lon - lon0) * kx, (lat - lat0) * 110574];
   const streets = await (await fetch('data/streets.json', { cache: 'no-cache' })).json();
   const root = new THREE.Group(); scene.add(root);
-  const lit = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const lit = surfaceMaterial();                       // vehicles and street furniture: paint, glass, rubber and metal (pbr.js)
 
   // detail zone: the campus plus a ring around it
   let zx0 = Infinity, zy0 = Infinity, zx1 = -Infinity, zy1 = -Infinity;
@@ -419,6 +425,8 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
   }
   const streetMesh = S.mesh({ polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });   // wins over the map's terrain where the two differ a little
   streetMesh.receiveShadow = true;                                  // building and tree shadows fall on the streets
+  detailStreets(streetMesh.material);                               // asphalt grain and pavement blocks (ground.js)
+  if (window.__um) window.__um.streetMesh = streetMesh;
   root.add(streetMesh);
   if (posts.length) {
     const pg = new THREE.BoxGeometry(0.14, 2.9, 0.14); pg.translate(0, 1.45, 0);
@@ -444,6 +452,7 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
     onStatus?.(`3D street models ${++loaded}/${keys.length}`);
   }));
   const light = {}; for (const k of ['hatch', 'taxi', 'suv', 'mpv', 'pickup', 'van', 'moped']) if (statics[k]) light[k] = paintable(statics[k].geo);
+  for (const k of Object.keys(statics)) addSurfaces(statics[k].geo, light[k] || null);   // before tinting: the clones carry it
   const carGeo = new Map(); // `${model}|${colour}` -> tinted geometry
   const geoFor = (k, hex) => { const id = k + '|' + hex; if (!carGeo.has(id)) carGeo.set(id, k === 'taxi' || k === 'moped' ? statics[k].geo : tintedGeo(statics[k].geo, light[k], hex)); return carGeo.get(id); };
 
@@ -610,6 +619,7 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
     }
   }
   buildParked();
+  if (window.__um) window.__um.parked = parked;               // for checking in the browser console
   // static furniture as instanced meshes
   const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), vv = new THREE.Vector3(), ss = new THREE.Vector3();
   for (const [k, list] of Object.entries(placements)) {
@@ -1029,7 +1039,7 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
     g.visible = isNight; obj.add(g); obj.userData.lights = g;
   }
   function setNight(on) {
-    isNight = on; night.visible = on; if (raining) setRain(true);
+    isNight = on; night.visible = on; setSurfacesNight(on); if (raining) setRain(true);
     for (const c of cars) { addHeadlights(c.obj, c.k); c.obj.userData.lights.visible = on; }
     const mine = explore.getCar?.();
     if (mine) { addHeadlights(mine, 'hatch'); mine.userData.lights.visible = on; }
@@ -1195,7 +1205,7 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
   const splashes = new THREE.InstancedMesh(splGeo, splMat, SPL); splashes.frustumCulled = false; splashes.renderOrder = 6; splashes.visible = false; root.add(splashes);
 
   function setRain(on) {
-    raining = on; rain.visible = on;
+    raining = on; rain.visible = on; setSurfacesWet(on);
     streetMesh.material.color.copy(on ? wetTint : dryTint);                 // darker, wet-looking roads and pavements
     rainMat.color.set(isNight ? 0x8d9bb0 : 0xc6d3df);
     puddles.visible = on; splashes.visible = on; lampRefl.visible = on && isNight;

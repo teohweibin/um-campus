@@ -7,7 +7,7 @@ const $ = (s) => document.querySelector(s);
 const isSmall = matchMedia('(max-width: 680px)').matches;
 
 // ----------------------------------------------------------------------------- palette
-const TEAL = '#46616b', TEAL2 = '#7aa0a8';
+const TEAL = '#1d2b45', TEAL2 = '#6f84a8';
 const CATS = {
   academic: { color: '#a9c6ca', label: 'Teaching & research' },
   library: { color: '#b9a8cf', label: 'Library' },
@@ -89,9 +89,12 @@ const style = {
 };
 
 // ----------------------------------------------------------------------------- map
+// the map can't be dragged far from campus: the bounds take in the mapped area and the bus and shuttle routes
+// (lon 101.634-101.674, lat 3.102-3.139) with about 500 m to spare; zooming out stops at the whole area
+const MAP_BOUNDS = [[101.629, 3.097], [101.680, 3.144]];
 const map = new maplibregl.Map({
-  container: 'map', style, center: [101.6555, 3.1225], zoom: 14.8, pitch: 52, bearing: -25, maxPitch: 70, minZoom: 10, maxZoom: 24,
-  attributionControl: false, hash: false,
+  container: 'map', style, center: [101.6555, 3.1225], zoom: 14.8, pitch: 52, bearing: -25, maxPitch: 70, minZoom: 13, maxZoom: 24,
+  maxBounds: MAP_BOUNDS, attributionControl: false, hash: false,
 });
 map.dragRotate.enable();
 map.touchZoomRotate.enableRotation();
@@ -172,7 +175,7 @@ function addCampus() {
   map.addLayer({ id: 'um-label', type: 'symbol', source: 'um', minzoom: 16.6, filter: ['!=', ['get', 'name'], ''],
     layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Bold'], 'text-size': 9.5, 'text-transform': 'uppercase', 'text-letter-spacing': 0.08,
       'text-max-width': 14, 'text-anchor': 'bottom', 'text-offset': [0, -0.4] },
-    paint: { 'text-color': '#263c35', 'text-halo-color': '#fffcf3', 'text-halo-width': 2 } });
+    paint: { 'text-color': '#1c2738', 'text-halo-color': '#fffcf3', 'text-halo-width': 2 } });
 
   // landmarks: paper tags with a teal dot
   D.landmarks.forEach((l) => {
@@ -625,11 +628,11 @@ const NIGHT_PAINT = [
   ['road-name', 'text-color', '#9fabb6'], ['road-name', 'text-halo-color', '#141a21'],
   ['place', 'text-color', '#7f8b96'], ['place', 'text-halo-color', '#141a21'],
   ['zone-fill', 'fill-color', ['match', ['get', 'kind'], 'college', '#24211c', 'hospital', '#1b2626', 'sport', '#1e2a22', '#1d2329']],
-  ['zone-label', 'text-color', '#9cc3c9'], ['zone-label', 'text-halo-color', '#141a21'],
+  ['zone-label', 'text-color', '#b8c5dd'], ['zone-label', 'text-halo-color', '#141a21'],
   ['um-label', 'text-color', '#e3e8ec'], ['um-label', 'text-halo-color', '#141a21'],
   ['nb-3d', 'fill-extrusion-color', '#2a3138'], ['trees', 'circle-color', '#2c4a33'],
   ['bus-stop', 'circle-color', '#141a21'], ['bus-stop-label', 'text-color', '#e3e8ec'], ['bus-stop-label', 'text-halo-color', '#141a21'],
-  ['campus-line', 'line-color', '#7aa0a8'], ['bus-route-casing', 'line-color', '#141a21'], ['shuttle-route-casing', 'line-color', '#141a21'], ['dir-casing', 'line-color', '#141a21'],
+  ['campus-line', 'line-color', '#6f84a8'], ['bus-route-casing', 'line-color', '#141a21'], ['shuttle-route-casing', 'line-color', '#141a21'], ['dir-casing', 'line-color', '#141a21'],
 ];
 const dayPaint = new Map();
 let dark = false;
@@ -729,7 +732,7 @@ async function load3D() {
       if (!map.getSource('terrain')) map.addSource('terrain', { ...style.sources.dem });
       map.setTerrain({ source: 'terrain', exaggeration: 1 });
     }
-    const { add3D, ASSETS } = await import('./scene3d.js?v=57');
+    const { add3D, ASSETS } = await import('./scene3d.js?v=66');
     ($('#statusTxt') || {}).textContent = 'Loading 3D greenery';
     three = await add3D(map, D, { beforeId: 'zone-label', onProgress: (n, t) => (($('#statusTxt') || {}).textContent = `3D models ${n}/${t}`) });
     replacedIds = three.replaced;
@@ -754,15 +757,15 @@ async function load3D() {
     }).join('');
     console.info('3D instances', JSON.stringify(three.counts));
     // explore mode + bus routes with live positions
-    const { setupExplore, EXPLORE_MODELS } = await import('./explore.js?v=71');
+    const { setupExplore, EXPLORE_MODELS } = await import('./explore.js?v=80');
     const ex = await setupExplore({ map, D, three });
     window.__um.explore = ex;
     // directions: A → B on foot, by car or by bus
-    const { setupDirections } = await import('./directions.js?v=37');
+    const { setupDirections } = await import('./directions.js?v=38');
     window.__um.directions = setupDirections({ map, D, explore: ex, places: directionPlaces(), onOpen: () => { $('#info').hidden = true; $('#legend').hidden = true; } });
     // the game world: 3D streets, furniture, parked cars, traffic and pedestrians
     try {
-      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=63');
+      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=75');
       window.__um.world = await setupWorld({ map, D, three, explore: ex, planner: window.__um.directions.planner, onStatus: (t) => (($('#statusTxt') || {}).textContent = t) });
       ($('#modelCredits') || {}).innerHTML += ' Streets: ' + Object.values(WORLD_MODELS).map((a) => `<a href="https://polyfork.dev/asset/${a.slug}" target="_blank" rel="noopener">${esc(a.name)}</a>`).join(' · ') + ' by Polyfork (CC BY 4.0).';
       console.info('world', JSON.stringify(window.__um.world.counts));

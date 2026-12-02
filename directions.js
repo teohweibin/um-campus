@@ -326,7 +326,7 @@ export function setupDirections({ map, D, explore, places, onOpen }) {
   map.addSource('dir', { type: 'geojson', data: empty });
   map.addLayer({ id: 'dir-casing', type: 'line', source: 'dir', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#fffcf3', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 5, 18, 16] } }, 'zone-label');
   map.addLayer({ id: 'dir-line', type: 'line', source: 'dir', filter: ['!=', ['get', 'kind'], 'walk'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 3, 18, 10] } }, 'zone-label');
-  map.addLayer({ id: 'dir-walk', type: 'line', source: 'dir', filter: ['==', ['get', 'kind'], 'walk'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#46616b', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2.5, 18, 7], 'line-dasharray': [0.1, 1.8] } }, 'zone-label');
+  map.addLayer({ id: 'dir-walk', type: 'line', source: 'dir', filter: ['==', ['get', 'kind'], 'walk'], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1d2b45', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2.5, 18, 7], 'line-dasharray': [0.1, 1.8] } }, 'zone-label');
   const mk = (cls, t) => { const el = document.createElement('div'); el.className = 'dir-pin ' + cls; el.textContent = t; return new maplibregl.Marker({ element: el, anchor: 'bottom' }); };
   const pinA = mk('a', 'A'), pinB = mk('b', 'B');
   let stopPins = [];
@@ -392,7 +392,7 @@ export function setupDirections({ map, D, explore, places, onOpen }) {
     const feats = [];
     const all = [];
     for (const s of plan.segs) {
-      let pts = null, color = '#46616b';
+      let pts = null, color = '#1d2b45';
       if (s.kind === 'walk' || s.kind === 'drive' || s.kind === 'bike') pts = s.pts;
       if (s.kind === 'bus') {
         const r = explore.routes[s.route]; color = r.color; pts = [];

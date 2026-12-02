@@ -47,6 +47,9 @@ licences:
   - Base map tiles from OpenFreeMap / OpenMapTiles
   - 3D models from Polyfork (https://polyfork.dev), CC BY 4.0
 
+The textures in textures/ are from ambientCG (https://ambientcg.com) and are in
+the public domain (CC0 1.0); they are not covered by section 1.
+
 4. Not an official site
 
 UM Campus is an unofficial student project and is not affiliated with or

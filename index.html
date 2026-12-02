@@ -7,7 +7,10 @@
 <title>UM Campus Map</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta name="description" content="Unofficial hand-drawn style 3D map of the Universiti Malaya campus, built from OpenStreetMap data.">
-<link rel="stylesheet" href="style.css?v=58">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@300..700&display=swap">
+<link rel="stylesheet" href="style.css?v=61">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script type="importmap">
@@ -21,7 +24,7 @@
 <header class="top">
   <div class="identity">
     <span class="brand-icon" aria-hidden="true">
-      <svg viewBox="0 0 64 64"><path class="brand-pin" d="M32 3c11.6 0 21 9 21 20.3C53 37.5 32 61 32 61S11 37.5 11 23.3C11 12 20.4 3 32 3Z"/><circle cx="32" cy="23" r="14" fill="#f6f3e9"/><path d="M19 29.5c3-4 6.5-5.5 10-4.5s6 3.5 9 3 6-2.5 7-2.5v4.6a14 14 0 0 1-26 0Z" fill="#c9dfa8"/><path d="M33 31.5c3 0 6-.6 9-1.6a14 14 0 0 1-3.6 4.6c-2 .2-4-.4-5.4-1.4Z" fill="#9cc3cf"/><path d="M24 27.5 30 24.5v-8l-6 3Z" fill="#7aa0a8"/><path d="M30 24.5 36 27.5v-8l-6-3Z" fill="#33494f"/><path d="M24 19.5 30 16.5l6 3-6 3Z" fill="#f0e3cb"/><path d="M27.5 18 30 13l2.5 5-2.5 1.2Z" fill="#33494f"/></svg>
+      <svg viewBox="0 0 64 64"><path class="brand-pin" d="M32 3c11.6 0 21 9 21 20.3C53 37.5 32 61 32 61S11 37.5 11 23.3C11 12 20.4 3 32 3Z"/><circle cx="32" cy="23" r="14" fill="#f6f3e9"/><path d="M19 29.5c3-4 6.5-5.5 10-4.5s6 3.5 9 3 6-2.5 7-2.5v4.6a14 14 0 0 1-26 0Z" fill="#c9dfa8"/><path d="M33 31.5c3 0 6-.6 9-1.6a14 14 0 0 1-3.6 4.6c-2 .2-4-.4-5.4-1.4Z" fill="#9fb4cf"/><path d="M24 27.5 30 24.5v-8l-6 3Z" fill="#6f84a8"/><path d="M30 24.5 36 27.5v-8l-6-3Z" fill="#1d2b45"/><path d="M24 19.5 30 16.5l6 3-6 3Z" fill="#f0e3cb"/><path d="M27.5 18 30 13l2.5 5-2.5 1.2Z" fill="#1d2b45"/></svg>
     </span>
     <span class="wordmark">UM Campus</span>
   </div>
@@ -71,8 +74,6 @@
           <li class="shuttle-row"><span data-ex="bus:T789" style="--c:#008716">T789</span><span data-ex="bus:T815" style="--c:#d9822b">T815</span></li>
           <li class="menu-note">UM Shuttle</li>
           <li class="shuttle-row"><span data-ex="bus:AB" style="--c:#2f5fd0">AB</span><span data-ex="bus:BA" style="--c:#7b4fc9">BA</span><span data-ex="bus:C" style="--c:#c23a6b">C</span><span data-ex="bus:D" style="--c:#0f8f7f">D</span><span data-ex="bus:E" style="--c:#b07b12">E</span><span data-ex="bus:R13" style="--c:#5b6b78">13</span></li>
-          <li class="menu-note">Running now</li>
-          <ul class="buslist" id="busList"><li class="muted">Checking live feed…</li></ul>
         </ul>
       </div>
       <div class="dropdown">
@@ -117,7 +118,7 @@
 
   <div class="scale"><span id="scaleTxt">200 m</span><div id="scaleBar"></div></div>
   <button class="compass" id="compass" title="Turn north up">
-    <svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="19" fill="#fffcf3" stroke="#9aa08f"/><g id="needle"><path d="m24 8 5 16h-10Z" fill="#46616b"/><path d="m24 40-5-16h10Z" fill="#c9c6b6"/></g><text x="24" y="6.5" text-anchor="middle" font-size="7" font-weight="700" fill="#263c35" font-family="ui-monospace,Menlo,monospace">N</text></svg>
+    <svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="19" fill="#fffcf3" stroke="#9aa08f"/><g id="needle"><path d="m24 8 5 16h-10Z" fill="#1d2b45"/><path d="m24 40-5-16h10Z" fill="#c9c6b6"/></g><text x="24" y="6.5" text-anchor="middle" font-size="7" font-weight="700" fill="#1c2738" font-family="ui-monospace,Menlo,monospace">N</text></svg>
   </button>
   <p class="hint"><svg viewBox="0 0 20 20" class="symbol"><path d="M7 10V4.5a1.3 1.3 0 0 1 2.6 0V9m0-1.5a1.3 1.3 0 0 1 2.6 0V9m0-.8a1.3 1.3 0 0 1 2.6 0v4.3c0 2.8-2 4.5-4.6 4.5-2 0-3.2-1-4.3-2.6L3.6 11a1.2 1.2 0 0 1 2-1.4L7 11.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg><span>Drag to pan · Right-drag to tilt and turn · Scroll to zoom</span></p>
 
@@ -140,6 +141,26 @@
   <div class="drawer-body" id="drawerBody"></div>
 </aside>
 
-<script type="module" src="app.js?v=125"></script>
+<!-- liquid glass: the lens that bends the map behind the small controls (Chromium only) and a sheen that follows the pointer -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="liquidGlass" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+  <feTurbulence type="fractalNoise" baseFrequency="0.011 0.016" numOctaves="2" seed="11" result="n"/>
+  <feGaussianBlur in="n" stdDeviation="2.5" result="s"/>
+  <feDisplacementMap in="SourceGraphic" in2="s" scale="26" xChannelSelector="R" yChannelSelector="G"/>
+</filter></svg>
+<script>
+(function () {
+  var b = navigator.userAgentData && navigator.userAgentData.brands;
+  if (b && b.some(function (x) { return /Chromium/.test(x.brand); })) document.documentElement.classList.add('liquid');
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var SEL = '.card.toolbar .chip, .zoombar, .views, .info, .dir-panel, .explore-hud, .menu, .legend, .ex-route, .tourcard';
+  document.addEventListener('pointermove', function (e) {
+    var el = e.target.closest && e.target.closest(SEL); if (!el) return;
+    var r = el.getBoundingClientRect();
+    el.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
+    el.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100 - 40).toFixed(1) + '%');
+  }, { passive: true });
+})();
+</script>
+<script type="module" src="app.js?v=152"></script>
 </body>
 </html>

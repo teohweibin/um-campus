@@ -9,6 +9,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildLandmarks, LANDMARK_SOURCES } from './landmarks.js?v=15';
 import { styleFor } from './styles.js?v=12';
 import { elev, flattenOnGround, flattenArray, setCamPos } from './terrain.js?v=4';
+import { heroTree, fillerTree, bushGeometry, treeMaterials } from './trees.js?v=6';
 
 const CDN = 'https://polyfork.dev/cdn/';
 // asset key -> Polyfork slug, real-world target height range (m)
@@ -218,7 +219,7 @@ function placeAll(D, replaced) {
 // facade detail on campus buildings: window rows (always) and, in the realistic view, each faculty's
 // colours, patterns and roofs from FACULTY_STYLES (styles.js). Window rows are illustrative, one per storey.
 function facades(D, replaced, styleFor) {
-  const W = { p: [], c: [] }, A = { p: [], c: [] };
+  const W = { p: [], c: [] }, A = { p: [], c: [] }, G = { p: [], uv: [] };
   const col = new THREE.Color();
   const push = (buf, hex, pts) => { col.set(hex).convertSRGBToLinear(); for (let i = 0; i < pts.length; i += 3) { buf.p.push(pts[i], pts[i + 1], pts[i + 2]); buf.c.push(col.r, col.g, col.b); } };
   // a vertical rectangle on a wall: from t0 to t1 along the edge, z0 to z1, pushed `out` metres off the wall
@@ -226,9 +227,17 @@ function facades(D, replaced, styleFor) {
     const x1 = e.ax + e.ux * t0 + e.nx * out, y1 = e.ay + e.uy * t0 + e.ny * out, x2 = e.ax + e.ux * t1 + e.nx * out, y2 = e.ay + e.uy * t1 + e.ny * out;
     push(buf, hex, [x1, z0, -y1, x2, z0, -y2, x2, z1, -y2, x1, z0, -y1, x2, z1, -y2, x1, z1, -y1]);
   };
+  // each window also gets a glass pane (texture atlas: framed window on the left half, curtain-wall glass on
+  // the right), a few cm in front of the flat one; the flat one stays for the lit windows at night
+  const glassPanel = (e, t0, t1, z0, z1, curtain) => {
+    const out = 0.34, x1 = e.ax + e.ux * t0 + e.nx * out, y1 = e.ay + e.uy * t0 + e.ny * out, x2 = e.ax + e.ux * t1 + e.nx * out, y2 = e.ay + e.uy * t1 + e.ny * out;
+    G.p.push(x1, z0, -y1, x2, z0, -y2, x2, z1, -y2, x1, z0, -y1, x2, z1, -y2, x1, z1, -y1);
+    const u0 = curtain ? 0.5 : 0, u1 = curtain ? 1 : 0.5;
+    G.uv.push(u0, 0, u1, 0, u1, 1, u0, 0, u1, 1, u0, 1);
+  };
   for (const [i, b] of D.buildings.entries()) {
     if (!b.u || replaced.has(i) || (b.a || 0) < 60 || b.h < 3.2) continue;
-    const st = styleFor(b, D.zones), w0 = W.p.length, a0 = A.p.length;
+    const st = styleFor(b, D.zones), w0 = W.p.length, a0 = A.p.length, g0 = G.p.length;
     const lv = +b.lv || 0, FL = lv ? Math.min(Math.max(b.h / lv, 3), 4.5) : 3.6, base = b.mh || 0, floors = Math.min(Math.floor((b.h - base) / FL), 30);
     const f = b.f, n = f.length / 2;
     let Ar = 0; for (let k = 0; k < n - 1; k++) Ar += f[k * 2] * f[k * 2 + 3] - f[k * 2 + 2] * f[k * 2 + 1];
@@ -242,7 +251,7 @@ function facades(D, replaced, styleFor) {
       for (let fl = 0; fl < floors; fl++) {
         const z0 = base + fl * FL + FL * (glass ? 0.12 : 0.32), z1 = z0 + FL * (glass ? 0.8 : 0.42);
         if (z1 > b.h - 0.4) break;
-        for (let w = 0; w < m; w++) { const t = s0 + w * pitch; panel(W, st.window || '#5d7178', e, t - wide / 2, t + wide / 2, z0, z1, 0.3); }
+        for (let w = 0; w < m; w++) { const t = s0 + w * pitch; panel(W, st.window || '#5d7178', e, t - wide / 2, t + wide / 2, z0, z1, 0.3); if (glass) glassPanel(e, t - wide / 2, t + wide / 2, z0, z1, true); else glassPanel(e, t - wide / 2 - 0.12, t + wide / 2 + 0.12, z0 - 0.12, z1 + 0.12, false); }
       }
       if (!st.accent) continue;
       const ac = st.accent, top = b.h;
@@ -267,7 +276,7 @@ function facades(D, replaced, styleFor) {
     }
     // pitched roofs where the photographs show them (only on simple, low footprints)
     if (st.roof === 'hip' && b.h <= 16 && n >= 4) hipRoof(A, push, b, st.roofColour || '#a8583c');
-    flattenArray(W.p, w0, W.p.length, b.c[0], b.c[1]); flattenArray(A.p, a0, A.p.length, b.c[0], b.c[1]);   // level on the slope
+    flattenArray(W.p, w0, W.p.length, b.c[0], b.c[1]); flattenArray(A.p, a0, A.p.length, b.c[0], b.c[1]); flattenArray(G.p, g0, G.p.length, b.c[0], b.c[1]);   // level on the slope
   }
   const mesh = (buf) => {
     const g = new THREE.BufferGeometry();
@@ -276,15 +285,80 @@ function facades(D, replaced, styleFor) {
     g.computeVertexNormals();
     return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
   };
-  return { windows: mesh(W), facade: mesh(A) };
+  const gg = new THREE.BufferGeometry();
+  gg.setAttribute('position', new THREE.Float32BufferAttribute(G.p, 3)); gg.setAttribute('uv', new THREE.Float32BufferAttribute(G.uv, 2));
+  gg.computeVertexNormals();
+  const glass = new THREE.Mesh(gg, new THREE.MeshLambertMaterial({ map: windowTexture(), side: THREE.DoubleSide }));
+  return { windows: mesh(W), facade: mesh(A), glass };
 }
 // campus building blocks drawn here (not as MapLibre extrusions) so windows, patterns and roofs share one depth
 // buffer with them. Colours come from a function and can be changed at any time (realistic / by use / isolated).
-function campusBlocks(D, replaced) {
-  const geos = [], ranges = [];
-  let v0 = 0;
+// Photo textures (ambientCG, CC0): painted plaster on the walls, concrete on flat roofs and on the walls of
+// utility blocks. The textures are grey detail; each building's own colour still tints them.
+const WALL_TILE = 2.6, ROOF_TILE = 5;                              // metres covered by one copy of the texture
+const CONCRETE_WALLS = new Set(['utility']);
+// windows drawn on a canvas, two side by side. Left: pale frame, mullion and transom, sill, and glass that
+// reflects the sky above and the ground below with a soft diagonal sheen. Right: curtain-wall glass, thin
+// dark mullions and a stronger sky reflection.
+function windowTexture() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128; const x = c.getContext('2d');
+  const sky = (x0, y0, w, h, top, mid1, mid2, bot) => {
+    const g = x.createLinearGradient(0, y0, 0, y0 + h);
+    g.addColorStop(0, top); g.addColorStop(0.45, mid1); g.addColorStop(0.55, mid2); g.addColorStop(1, bot);
+    x.fillStyle = g; x.fillRect(x0, y0, w, h);
+  };
+  const sheen = (x0, y0, w, h, a) => {
+    x.save(); x.beginPath(); x.rect(x0, y0, w, h); x.clip();
+    x.globalAlpha = a; x.fillStyle = '#ffffff'; x.beginPath(); x.moveTo(x0 + 19, y0); x.lineTo(x0 + 51, y0); x.lineTo(x0 + 9, y0 + h); x.lineTo(x0 - 23, y0 + h); x.fill(); x.restore();
+  };
+  // framed window
+  x.fillStyle = '#e4e0d4'; x.fillRect(0, 0, 128, 128);
+  sky(11, 11, 106, 106, '#9fb6c6', '#5d7686', '#3b4d5a', '#26333d'); sheen(11, 11, 106, 106, 0.16);
+  x.fillStyle = '#d8d4c8'; x.fillRect(61, 11, 6, 106); x.fillRect(11, 48, 106, 5);
+  x.fillStyle = 'rgba(0,0,0,.22)'; x.fillRect(11, 11, 106, 3); x.fillRect(11, 11, 3, 106);
+  x.fillStyle = '#f3f0e6'; x.fillRect(6, 114, 116, 8);
+  // curtain wall
+  sky(128, 0, 128, 128, '#b4c8d6', '#6f8a9c', '#4a6070', '#2e3e4a'); sheen(128, 0, 128, 128, 0.22);
+  x.fillStyle = '#2a3440'; x.fillRect(128, 0, 3, 128); x.fillRect(253, 0, 3, 128); x.fillRect(190, 0, 3, 128); x.fillRect(128, 0, 128, 3); x.fillRect(128, 125, 128, 3);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+function wallUVs(g) {                                             // world-space UVs: along each wall and up, or flat on roofs
+  const p = g.attributes.position, uv = new Float32Array(p.count * 2);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let v = 0; v < p.count; v += 3) {
+    a.fromBufferAttribute(p, v); b.fromBufferAttribute(p, v + 1); c.fromBufferAttribute(p, v + 2);
+    n.subVectors(c, b).cross(a.clone().sub(b)).normalize();
+    for (let k = 0; k < 3; k++) {
+      const x = p.getX(v + k), y = p.getY(v + k), z = p.getZ(v + k);
+      if (Math.abs(n.y) > 0.5) { uv[(v + k) * 2] = x / ROOF_TILE; uv[(v + k) * 2 + 1] = z / ROOF_TILE; }
+      else { const L = Math.hypot(n.x, n.z) || 1; uv[(v + k) * 2] = (x * -n.z + z * n.x) / L / WALL_TILE; uv[(v + k) * 2 + 1] = y / WALL_TILE; }
+    }
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+function blockMaterials(repaint) {
+  const load = (f, srgb) => {
+    const t = new THREE.TextureLoader().load('textures/' + f, repaint);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  // one material per surface would need two draw calls per building: walls and roofs share the plaster here,
+  // the roof gets the concrete through a second material on its own triangles (geometry groups)
+  const mk = (stem) => {
+    const m = new THREE.MeshLambertMaterial({ vertexColors: true, map: load(stem + '.jpg', true), normalMap: load(stem + '_n.jpg', false),
+      polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    m.color.setScalar(1 / 0.608);                                  // the textures average 0.604 (linear): keep the building's colour
+    m.normalScale.set(1.4, 1.4);
+    return m;
+  };
+  return [mk('plaster'), mk('concrete')];
+}
+function campusBlocks(D, replaced, repaint) {
+  const sets = { tex: { geos: [], ranges: [], v0: 0, conc: [] } };
   for (const [i, b] of D.buildings.entries()) {
     if (!b.u || replaced.has(i)) continue;
+    const S = sets.tex;
     const pts = []; for (let k = 0; k < b.f.length; k += 2) pts.push(new THREE.Vector2(b.f[k], b.f[k + 1]));
     if (pts.length > 2 && pts[0].equals(pts[pts.length - 1])) pts.pop();
     const shape = new THREE.Shape(pts);
@@ -292,26 +366,61 @@ function campusBlocks(D, replaced) {
     let g = new THREE.ExtrudeGeometry(shape, { depth: Math.max(b.h - (b.mh || 0), 1), bevelEnabled: false });
     g.rotateX(-Math.PI / 2); g.translate(0, b.mh || 0, 0); g.deleteAttribute('uv');
     if (g.index) g = g.toNonIndexed();
+    g.clearGroups();
     const n = g.attributes.position.count;
+    wallUVs(g);                                                     // before levelling, so the texture rows stay level
     flattenOnGround(g.attributes.position, 0, n, b.c[0], b.c[1]);   // flat roof, walls down to the slope
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-    geos.push(g); ranges.push([i, v0, v0 + n]); v0 += n;
+    S.geos.push(g); S.ranges.push([i, S.v0, S.v0 + n]); S.conc.push([S.v0, S.v0 + n, CONCRETE_WALLS.has(b.cat)]); S.v0 += n;
   }
-  const geo = mergeGeometries(geos);
-  geos.forEach((g) => g.dispose());
-  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
-  const nrm = geo.attributes.normal, shade = new Float32Array(geo.attributes.position.count);
-  for (let v = 0; v < shade.length; v++) shade[v] = nrm.getY(v) > 0.5 ? 1.05 : 1; // roofs a touch lighter
-  const col = new THREE.Color();
-  mesh.userData.recolour = (colourOf) => {
-    const c = geo.attributes.color;
-    for (const [i, a, z] of ranges) {
-      col.set(colourOf(D.buildings[i], i)).convertSRGBToLinear();
-      for (let v = a; v < z; v++) c.setXYZ(v, Math.min(1, col.r * shade[v]), Math.min(1, col.g * shade[v]), Math.min(1, col.b * shade[v]));
+  const group = new THREE.Group(), col = new THREE.Color(), parts = [];
+  for (const [key, S] of Object.entries(sets)) {
+    if (!S.geos.length) continue;
+    const geo = mergeGeometries(S.geos);
+    S.geos.forEach((g) => g.dispose());
+    const nrm = geo.attributes.normal, shade = new Float32Array(geo.attributes.position.count);
+    for (let v = 0; v < shade.length; v++) shade[v] = nrm.getY(v) > 0.5 ? 1.05 : 1; // roofs a touch lighter
+    let material;
+    if (key === 'tex') {
+      const uvA = geo.attributes.uv;
+      for (let v = 0; v < shade.length; v++) {
+        if (nrm.getY(v) > 0.5) continue;
+        const y = uvA.getY(v) * WALL_TILE, k = Math.min(Math.max(y / 5, 0), 1);
+        shade[v] = 0.8 + 0.2 * k * k * (3 - 2 * k);
+      }
+      // roofs (upward triangles) and utility walls to the concrete material: sort the triangles into two groups
+      const pos = geo.attributes.position, cnt = pos.count, roofTri = [], wallTri = [];
+      const concWall = new Uint8Array(cnt); for (const [a, z, on] of S.conc) if (on) concWall.fill(1, a, z);
+      for (let v = 0; v < cnt; v += 3) (nrm.getY(v) > 0.5 || concWall[v] ? roofTri : wallTri).push(v);
+      const order = [...wallTri, ...roofTri], attrs = ['position', 'normal', 'uv'];
+      for (const a of attrs) {
+        const src = geo.attributes[a], it = src.itemSize, out = new Float32Array(src.array.length);
+        order.forEach((v, j) => out.set(src.array.subarray(v * it, (v + 3) * it), j * 3 * it));
+        geo.setAttribute(a, new THREE.BufferAttribute(out, it));
+      }
+      // keep the colour ranges pointing at the right vertices after the shuffle
+      const where = new Int32Array(cnt); order.forEach((v, j) => { for (let k = 0; k < 3; k++) where[v + k] = j * 3 + k; });
+      const sh = new Float32Array(cnt); for (let v = 0; v < cnt; v++) sh[where[v]] = shade[v]; shade.set(sh);
+      S.where = where;
+      geo.addGroup(0, wallTri.length * 3, 0); geo.addGroup(wallTri.length * 3, roofTri.length * 3, 1);
+      material = blockMaterials(repaint);
+    } else {
+      material = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     }
-    c.needsUpdate = true;
+    const mesh = new THREE.Mesh(geo, material);
+    group.add(mesh); parts.push({ S, geo, shade });
+  }
+  group.userData.recolour = (colourOf) => {
+    for (const { S, geo, shade } of parts) {
+      const c = geo.attributes.color;
+      for (const [i, a, z] of S.ranges) {
+        col.set(colourOf(D.buildings[i], i)).convertSRGBToLinear();
+        for (let v = a; v < z; v++) { const w = S.where ? S.where[v] : v; c.setXYZ(w, Math.min(1, col.r * shade[w]), Math.min(1, col.g * shade[w]), Math.min(1, col.b * shade[w])); }
+      }
+      c.needsUpdate = true;
+    }
   };
-  return mesh;
+  return group;
 }
 
 // landmarks are hand-built flat: move each one's vertices so it stands level on its own ground (centre of its
@@ -424,12 +533,12 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
   scene.add(lm.group);
   levelLandmarks(lm.group);
   const replaced = new Set(lm.replaces);
-  const blocks = campusBlocks(D, replaced);
+  const blocks = campusBlocks(D, replaced, () => map.triggerRepaint());
   blocks.userData.recolour((b) => styleFor(b, D.zones).wall);
   scene.add(blocks);
   let selMesh = null, floorMesh = null;
   const fac = facades(D, replaced, styleFor);
-  groups.windows.add(fac.windows);
+  groups.windows.add(fac.windows); groups.windows.add(fac.glass);
   // night: the same windows, about 60% of them lit warm yellow (unlit material, so they glow)
   const litWin = (() => {
     const g = fac.windows.geometry.clone(), c = g.attributes.color.clone(), col = new THREE.Color();
@@ -446,7 +555,7 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
   })();
   groups.windows.add(litWin);
   groups.facade = new THREE.Group(); groups.facade.add(fac.facade); scene.add(groups.facade);
-  blocks.castShadow = blocks.receiveShadow = true;
+  blocks.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
   lm.group.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
   fac.facade.receiveShadow = true;
 
@@ -500,7 +609,11 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
 
   // greenery and furniture: load the models, then instance them in spatial chunks
   const P = placeAll(D, replaced), fillTrees = P.fillTrees || [];
-  const need = [...new Set(P.map((p) => p[0]))];
+  // the broadleaf trees and the round, trimmed and leafy bushes are grown in code (trees.js) instead of
+  // Polyfork's low-poly models; palms, tree ferns, bananas, ferns, bougainvillea and flowers stay Polyfork's
+  const GROWN = { shade: 'grownRain', lineside: 'grownTall', sculpt: 'grownRound', roundbush: 'grownBushRound', trimmed: 'grownBushTrim', leafy: 'grownBushLeafy' };
+  for (const p of P) if (GROWN[p[0]]) p[0] = GROWN[p[0]];
+  const need = [...new Set(P.map((p) => p[0]))].filter((k) => ASSETS[k]);
   const loader = new GLTFLoader();
   const assets = {};
   let done = 0;
@@ -508,6 +621,9 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     try { assets[k] = await loadAsset(loader, k); } catch (err) { console.warn('Polyfork asset failed', k, err); }
     onProgress?.(++done, need.length);
   }));
+  assets.grownRain = heroTree('rain'); assets.grownRound = heroTree('round'); assets.grownTall = heroTree('tall');
+  assets.grownBushRound = bushGeometry('round'); assets.grownBushTrim = bushGeometry('trimmed'); assets.grownBushLeafy = bushGeometry('leafy');
+  const tm = treeMaterials();
   const material = new THREE.MeshLambertMaterial({ vertexColors: true });
   const buckets = new Map();
   for (const p of P) {
@@ -522,11 +638,15 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
   for (const [key, list] of buckets) {
     const [k, lod] = key.split('|');
     const a = assets[k];
-    const mesh = new THREE.InstancedMesh(a.geo, lod === 'trees' ? treeMat : material, list.length);
+    const grown = k.startsWith('grown');
+    const mesh = new THREE.InstancedMesh(a.geo, grown ? tm.list : lod === 'trees' ? treeMat : material, list.length);
+    const tint = new THREE.Color();
     list.forEach(([, x, y, h, rot], i) => {
       const f = h / a.height;
       mesh.setMatrixAt(i, m4.compose(v.set(x, 0, -y), q.setFromAxisAngle(up, rot), sc.set(f, f, f)));
+      if (grown) mesh.setColorAt(i, tint.setHSL(0.24 + rnd() * 0.08, 0.3, 0.8 + rnd() * 0.18));   // each tree its own green
     });
+    if (grown) { mesh.instanceColor.needsUpdate = true; mesh.customDepthMaterial = tm.depth; }
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
     mesh.userData.lod = lod; mesh.userData.cx = mesh.boundingSphere.center.x; mesh.userData.cy = -mesh.boundingSphere.center.z; mesh.userData.r = mesh.boundingSphere.radius;
@@ -534,25 +654,19 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     groups[lod].add(mesh);
     counts[k] = (counts[k] || 0) + list.length;
   }
-  // canopy fill: a simple trunk and faceted crown (~30 triangles) per tree, at its measured height, in chunks
+  // canopy fill: a trunk and sixteen small leaf cards (~70 triangles) per tree, at its measured height, in chunks
   if (fillTrees.length) {
-    const part = (g, col) => { if (g.index) g = g.toNonIndexed(); const n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) c.set(col, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.deleteAttribute('uv'); return g; };
-    const trunk = part(new THREE.CylinderGeometry(0.05, 0.08, 0.55, 5).translate(0, 0.275, 0), [0.36, 0.27, 0.19]);
-    const crown = part(new THREE.IcosahedronGeometry(1, 0).scale(0.33, 0.27, 0.33).translate(0, 0.7, 0), [0.62, 0.9, 0.5]);
-    const merged = new THREE.BufferGeometry();
-    for (const name of ['position', 'normal', 'color']) {
-      const a = trunk.attributes[name].array, b = crown.attributes[name].array, out = new Float32Array(a.length + b.length);
-      out.set(a); out.set(b, a.length); merged.setAttribute(name, new THREE.BufferAttribute(out, 3));
-    }
+    const merged = fillerTree().geo;
     const fb = new Map();
     for (const t of fillTrees) { const k = Math.floor(t[0] / CHUNK) + ',' + Math.floor(t[1] / CHUNK); if (!fb.has(k)) fb.set(k, []); fb.get(k).push(t); }
     const col = new THREE.Color();
     for (const list of fb.values()) {
-      const mesh = new THREE.InstancedMesh(merged, treeMat, list.length);
+      const mesh = new THREE.InstancedMesh(merged, tm.list, list.length);
+      mesh.customDepthMaterial = tm.depth;
       list.forEach(([x, y, h], i) => {
         const w = h * (0.85 + rnd() * 0.35);
         mesh.setMatrixAt(i, m4.compose(v.set(x, 0, -y), q.setFromAxisAngle(up, rnd() * Math.PI * 2), sc.set(w, h, w)));
-        mesh.setColorAt(i, col.setHSL(0.27 + rnd() * 0.06, 0.45, 0.42 + rnd() * 0.16));   // a deeper green, near the Polyfork trees
+        mesh.setColorAt(i, col.setHSL(0.24 + rnd() * 0.09, 0.35, 0.66 + rnd() * 0.2));   // woodland: a little deeper than the street trees
       });
       mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
@@ -590,7 +704,7 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     setStreetView(on) { layer.street = on; map.triggerRepaint(); },
     setRealistic(on) { layer.realistic = on; map.triggerRepaint(); },
     // night: moonlight instead of sunshine, windows lit
-    setNight(on) { layer.night = on; this.applyLight(); fac.windows.visible = !on; litWin.visible = on; },
+    setNight(on) { layer.night = on; this.applyLight(); fac.windows.visible = !on; fac.glass.visible = !on; litWin.visible = on; },
     // rain: an overcast sky, flat grey light and hardly any sun
     setRain(on) { layer.rain = on; this.applyLight(); },
     applyLight() {
@@ -610,7 +724,7 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
         const pts = []; for (let k = 0; k < b.f.length; k += 2) pts.push(new THREE.Vector2(b.f[k], b.f[k + 1]));
         const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: Math.max(b.h - (b.mh || 0), 1) + 0.6, bevelEnabled: false });
         g.rotateX(-Math.PI / 2); g.translate(0, (b.mh || 0) - 0.2, 0);
-        selMesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x46616b, transparent: true, opacity: 0.55, depthWrite: false }));
+        selMesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x1d2b45, transparent: true, opacity: 0.55, depthWrite: false }));
         scene.add(selMesh);
       }
       map.triggerRepaint();
