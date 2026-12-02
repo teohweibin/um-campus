@@ -260,7 +260,7 @@ function floorsHtml(b) {
   return `<div class="floors"><div class="floors-head"><span class="micro">Floors</span><span class="micro muted">${F.floors.length}</span></div>
     <ol class="floor-list">${F.floors.map((f) => `<li data-fl="${f.i}"><b>${f.label}</b>${f.items.length ? `<small>${f.items.map(esc).join(' · ')}</small>` : ''}</li>`).join('')}</ol>
     ${F.loose.length ? `<p class="floors-note"><span class="micro muted">Inside, floor not known</span><br>${F.loose.map(esc).join(' · ')}</p>` : ''}
-    <p class="hint">Click a floor to see it on the building.</p></div>`;
+    </div>`;
 }
 function renderInfo() {
   if (!current) return;
@@ -304,7 +304,39 @@ function renderInfo() {
   $('#dirFromHere').onclick = () => (dirs ? dirs.open({ from: here }) : null);
   if (!dirs) { $('#dirToHere').disabled = true; $('#dirFromHere').disabled = true; }
 }
-function closeInfo() { current = null; listState = null; highlight(null); three?.highlightFloor?.(null); $('#info').hidden = true; }
+function closeInfo() { current = null; listState = null; highlight(null); three?.highlightFloor?.(null); focusRoute(null); $('#info').hidden = true; }
+
+// ---------- one bus or shuttle route: its stops in order down a line in the route colour
+const KEEP_CAPS = new Set(['UM', 'LRT', 'MRT', 'KTM', 'KL', 'PJ', 'PPUM', 'UMMC', 'API', 'APM', 'FSKTM', 'RC', 'SK', 'SRK', 'UIA', 'TNB', 'TM', 'PKNS']);
+const stopName = (n) => {
+  n = n.replace(/^\(M\d?\)\s*/, '').replace(/^KL\d+\s+/, '');
+  if (n !== n.toUpperCase()) return n;                       // already mixed case
+  return n.toLowerCase().replace(/[a-z0-9'’]+/g, (w) => (KEEP_CAPS.has(w.toUpperCase()) || /^kk\d/.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)));
+};
+function focusRoute(id) {                                   // show only this route on the map (null: all of them)
+  const only = (base) => (id ? ['all', base, ['==', ['get', 'id'], id]] : base);
+  const sh = ['==', ['get', 'kind'], 'shuttle'], bus = ['!=', ['get', 'kind'], 'shuttle'];
+  for (const [l, f] of [['shuttle-route', sh], ['shuttle-route-casing', sh], ['bus-route', bus], ['bus-route-casing', bus]]) if (map.getLayer(l)) map.setFilter(l, only(f));
+}
+function showRoute(r, back) {
+  listState = null; current = null; highlight(null);
+  const loop = r.path.loop, name = r.schedule ? `UM Shuttle ${r.short || r.id}` : `Bus ${r.id}`;
+  const status = r.schedule ? `${r.runningNote()} · Monday to Friday` : `${[...window.__um.explore.vehicles.values()].filter((v) => v.route === r.id && !v.sched).length} live now`;
+  const stops = r.stops.map((st, i) => `<li data-i="${i}"><span>${esc(stopName(st.name))}</span>${i === 0 ? '<small>Start</small>' : ''}</li>`).join('')
+    + (loop && stopName(r.stops.at(-1).name) !== stopName(r.stops[0].name) ? `<li class="end" data-i="0"><span>${esc(stopName(r.stops[0].name))}</span><small>Back to the start</small></li>` : '');
+  $('#infoBody').innerHTML = `<div class="micro rust">${r.schedule ? 'UM Shuttle · timetable' : 'Rapid KL bus · live'}</div>
+    <h3><span class="route-badge" style="--c:${r.color}">${esc(r.short || r.id)}</span>${esc(name)}</h3>
+    <p class="route-status">${esc(status)} · ${r.stops.length} stops · ${(r.path.L / 1000).toFixed(1)} km</p>
+    <ol class="route-stops" style="--c:${r.color}">${stops}</ol>
+    <div class="actions"><button class="button" id="rideRoute">Ride ${esc(r.short || r.id)}</button>${back ? '<button class="button" id="routeBack">All routes</button>' : ''}</div>`;
+  $('#info').hidden = false;
+  focusRoute(r.id);
+  const xs = r.stops.map((p) => p.x), ys = r.stops.map((p) => p.y);
+  map.fitBounds([toLL(Math.min(...xs), Math.min(...ys)), toLL(Math.max(...xs), Math.max(...ys))], { padding: innerWidth < 760 ? { top: 110, bottom: Math.round(innerHeight * 0.5), left: 30, right: 30 } : { top: 120, bottom: 80, left: 60, right: 420 }, pitch: 0, duration: 1200, maxZoom: 16.5 });
+  $('.route-stops').onclick = (e) => { const li = e.target.closest('li[data-i]'); if (li) { const p = r.stops[+li.dataset.i]; map.flyTo({ center: toLL(p.x, p.y), zoom: 17.5, duration: 1000 }); } };
+  $('#rideRoute').onclick = () => { closeInfo(); window.__um.explore.enter('bus', r.id); };
+  $('#routeBack')?.addEventListener('click', () => { focusRoute(null); showList(legendList(back)); });
+}
 
 // ---------- full lists opened from the map legend, shown in the card on the right
 let listState = null;
@@ -346,10 +378,14 @@ function legendList(key) {
   if (key === 'wood') return { title: 'Woodland', dot: '#8ab673', kind: 'Named woods & gardens', items: named(D.green, (a) => woods.has(a.k) && a.f).map((a) => ({ label: a.n, sub: a.k.replace(/_/g, ' '), go: () => flyArea(centroid(a.f), 400) })) };
   if (key === 'park') return { title: 'Parks & fields', dot: '#b4d784', kind: 'Named parks, fields & courts', items: named(D.green, (a) => !woods.has(a.k) && a.f).sort((a, b) => a.n.localeCompare(b.n)).map((a) => ({ label: a.n, sub: (a.k || '').replace(/_/g, ' '), go: () => flyArea(centroid(a.f), 160) })) };
   if (key === 'boundary') return { title: 'Faculties & colleges', dot: TEAL, kind: 'Inside the campus boundary', items: D.zones.map((z) => ({ label: zoneName(z), sub: z.kind === 'college' ? 'Residential college' : z.kind === 'hospital' ? 'Hospital' : 'Faculty / area', go: () => flyArea(z.c, 260) })).sort((a, b) => a.label.localeCompare(b.label)) };
+  if (key === 'shuttle') {
+    const rs = Object.values(window.__um.explore?.routes || {}).filter((r) => r.schedule);
+    return { title: 'UM Shuttle', dot: rs[0]?.color || TEAL, kind: 'Weekday shuttle routes (timetable)', items: rs.map((r) => ({ dot: r.color, label: `Route ${r.short || r.id}`, sub: `${r.stops.length} stops · ${r.runningNote()}`, go: () => showRoute(r, 'shuttle') })) };
+  }
   if (key === 'T789' || key === 'T815') {
     const r = window.__um.explore?.routes?.[key];
     if (!r) return null;
-    return { title: `Bus ${key}`, dot: r.color, kind: r.name, items: r.stops.map((st, i) => ({ label: st.name.replace(/^\(M\d?\)\s*/, '').replace(/^KL\d+\s+/, ''), sub: `Stop ${i + 1}`, go: () => flyArea([st.x, st.y], 120) })) };
+    showRoute(r); return 'shown';
   }
   return null;
 }
@@ -410,6 +446,9 @@ $('#results').addEventListener('click', (e) => { const li = e.target.closest('li
 
 // ----------------------------------------------------------------------------- panels
 function closeMenus() { $('#lmMenu').hidden = true; $('#results').hidden = true; }
+// the toolbar dropdowns: opening one closes the others
+const DROPS = ['#exMenu', '#lmMenu', '#legend'];
+function toggleDrop(id) { const open = $(id).hidden; for (const d of DROPS) if ($(d)) $(d).hidden = true; $(id).hidden = !open; }
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.dropdown')) { $('#lmMenu').hidden = true; $('#exMenu').hidden = true; $('#legend').hidden = true; }
   if (!e.target.closest('.search')) $('#results').hidden = true;
@@ -442,7 +481,7 @@ function buildUI() {
 
   $('#lmMenu').innerHTML = D.landmarks.map((l, i) => `<li data-i="${i}"><b>●</b>${esc(l.en)}</li>`).join('');
   $('#lmMenu').onclick = (e) => { const li = e.target.closest('li'); if (li) showLandmark(D.landmarks[+li.dataset.i], true); };
-  $('#lmBtn').onclick = (e) => { e.stopPropagation(); $('#lmMenu').hidden = !$('#lmMenu').hidden; };
+  $('#lmBtn').onclick = (e) => { e.stopPropagation(); toggleDrop('#lmMenu'); };
 
   const counts = {};
   um.forEach((b) => (counts[b.cat] = (counts[b.cat] || 0) + 1));
@@ -465,10 +504,10 @@ function buildUI() {
   document.querySelector('.ground-key').onclick = (e) => {
     const li = e.target.closest('li[data-g]');
     const st = li && legendList(li.dataset.g);
-    if (st) showList(st);
+    if (st && st !== 'shown') showList(st);
   };
   buildUI.drawLegend = drawLegend;
-  $('#legendBtn').onclick = (e) => { e.stopPropagation(); $('#lmMenu').hidden = $('#exMenu').hidden = true; $('#legend').hidden = !$('#legend').hidden; };
+  $('#legendBtn').onclick = (e) => { e.stopPropagation(); toggleDrop('#legend'); };
 
   $('#drawerBody').innerHTML = `
     <section><h3>About this map</h3><p>An unofficial map of the Universiti Malaya main campus at Lembah Pantai, Kuala Lumpur. You can pan anywhere in the city; the campus buildings are drawn in 3D, coloured by what they are used for. It is a student project and is not affiliated with the university. Landmark models are approximations drawn from photographs, some building names are inferred, and the traffic, pedestrians and night lighting are simulated.</p></section>
@@ -476,15 +515,17 @@ function buildUI() {
     <section><h3>Building names</h3><p>Names come from OpenStreetMap. Where a campus building has no name there, it takes the name of the building it is part of, or of a department, lab, office or college mapped inside it in OpenStreetMap or Overture Maps; shops and units inside bigger buildings are listed as “Inside” instead. Buildings with no such record stay unnamed rather than guessed.</p></section>
     <section><h3>Building colours</h3><p>Buildings show the wall colours of the real buildings. Picking a use in the Map legend colours buildings by what they are used for instead, inferred from their names and map tags. Trees in woods and gardens without mapped trees are placed for illustration.</p></section>
     <section><h3>Landmarks</h3>${D.landmarks.map((l) => `<p><b>${esc(l.en)}.</b> ${esc(l.d_en)}</p>`).join('')}</section>
-    <section><h3>Directions</h3><p>Walking routes follow the mapped footpaths and roads (not motorways); driving routes follow the roads and their one-way rules, timed at typical speeds for each road type. Bus trips use only T789 and T815, ride them in their own direction of travel, and add half the usual time between buses as waiting time (or the live bus's arrival when one is coming).</p></section>
-    <section><h3>Buses</h3><p>Routes T789 and T815 with their stops come from Prasarana's GTFS Static feed; the moving buses are live positions from Prasarana's GTFS Realtime feed, both published on data.gov.my and refreshed every 20 seconds. Between updates a bus is moved along its route at its last reported speed. When no bus is live, “Ride” runs a simulated bus on the real route.</p></section>
+    <section><h3>Directions</h3><p>Walking routes follow the mapped footpaths and roads (not motorways); driving routes follow the roads and their one-way rules, timed at typical speeds for each road type. Bus trips use T789, T815 and the UM shuttles, ride them in their own direction of travel, and add the waiting time: the live bus's arrival when one is coming, the next departure in the timetable for the shuttles, otherwise half the usual time between buses.</p></section>
+    <section><h3>Buses</h3><p>Routes T789 and T815 with their stops come from Prasarana's GTFS Static feed; the moving buses are live positions from Prasarana's GTFS Realtime feed, both published on data.gov.my and refreshed every 20 seconds. Between updates a bus is moved along its route at its last reported speed. When no bus is live, “Ride” runs a simulated bus on the real route.</p><p>The UM shuttle routes AB, BA, C, D, E and 13 follow the university's route chart and its October 2024 timetable (Monday to Friday, no service during Friday prayers 12:30–14:30). Shuttles have no live positions, so the shuttles on the map run to the timetable and real buses may be early or late.</p></section>
     <section class="sources"><h3>Sources</h3><ul>
         <li><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> (ODbL): campus buildings, roads, paths and street details.</li>
         <li><a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a>: base map.</li>
         <li><a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">AWS Terrain Tiles</a>: terrain.</li>
         <li><a href="https://sites.research.google/gr/open-buildings/temporal" target="_blank" rel="noopener">Google Open Buildings 2.5D</a> (CC BY 4.0): building heights.</li>
+        <li><a href="https://registry.opendata.aws/dataforgood-fb-forests/" target="_blank" rel="noopener">Meta &amp; World Resources Institute, High Resolution Canopy Height Maps</a> (CC BY 4.0): where trees stand and how tall they are.</li>
         <li><a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps Foundation</a> (CDLA-Permissive-2.0): building names.</li>
         <li><a href="https://developer.data.gov.my/realtime-api/gtfs-realtime" target="_blank" rel="noopener">Prasarana via data.gov.my</a> (CC BY 4.0): T789 and T815 routes and live buses.</li>
+        <li>Universiti Malaya, Office of the Chief Facility Officer (JPPHB): UM shuttle route chart and timetable.</li>
         <li><a href="https://polyfork.dev" target="_blank" rel="noopener">Polyfork</a> (CC BY 4.0): 3D models of trees, plants, street furniture, vehicles and people.</li>
         <li>Style inspired by <a href="https://april-zhu.com/pocketcity" target="_blank" rel="noopener">Pocket City</a> by April Zhu.</li>
       </ul>
@@ -578,7 +619,7 @@ const NIGHT_PAINT = [
   ['um-label', 'text-color', '#e3e8ec'], ['um-label', 'text-halo-color', '#141a21'],
   ['nb-3d', 'fill-extrusion-color', '#2a3138'], ['trees', 'circle-color', '#2c4a33'],
   ['bus-stop', 'circle-color', '#141a21'], ['bus-stop-label', 'text-color', '#e3e8ec'], ['bus-stop-label', 'text-halo-color', '#141a21'],
-  ['campus-line', 'line-color', '#7aa0a8'], ['bus-route-casing', 'line-color', '#141a21'], ['dir-casing', 'line-color', '#141a21'],
+  ['campus-line', 'line-color', '#7aa0a8'], ['bus-route-casing', 'line-color', '#141a21'], ['shuttle-route-casing', 'line-color', '#141a21'], ['dir-casing', 'line-color', '#141a21'],
 ];
 const dayPaint = new Map();
 let dark = false;
@@ -586,7 +627,7 @@ try { const saved = localStorage.getItem('um3d-theme'); dark = saved ? saved ===
 function applyTheme() {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   $('#themeBtn')?.setAttribute('aria-pressed', String(dark));
-  if ($('#themeBtn')) $('#themeBtn').title = dark ? 'Switch to day' : 'Switch to night (street lights on)';
+  if ($('#themeBtn')) $('#themeBtn').title = dark ? 'Night. Click for day' : 'Day. Click for night (street lights on)';
   for (const [id, prop, value] of NIGHT_PAINT) {
     if (!map.getLayer(id)) continue;
     const key = id + '|' + prop;
@@ -596,7 +637,74 @@ function applyTheme() {
   }
   three?.setNight?.(dark);
   window.__um?.world?.setNight?.(dark);
+  if (typeof applyWeather === 'function') applyWeather();
 }
+// weather: sunny (the default) or rain; remembered in this browser only
+let rainy = false;
+try { rainy = localStorage.getItem('um3d-weather') === 'rain'; } catch { /* no storage */ }
+function applyWeather() {
+  document.documentElement.dataset.weather = rainy ? 'rain' : 'sunny';
+  $('#weatherBtn')?.setAttribute('aria-pressed', String(rainy));
+  if ($('#weatherBtn')) $('#weatherBtn').title = rainy ? 'Weather: rain. Click for sunny weather' : 'Weather: sunny. Click to make it rain';
+  window.__um?.three?.setRain?.(rainy);                     // (three is declared further down: go through window.__um)
+  window.__um?.world?.setRain?.(rainy);
+  rainSound.set(rainy); syncSoundBtn();
+}
+// rain sound, made in the browser (no audio file): filtered noise for the hiss and patter, plus soft random drips
+const rainSound = (() => {
+  let ctx = null, master = null, dripTimer = null, wanted = false;
+  let muted = false; try { muted = localStorage.getItem('um3d-rain-sound') === 'off'; } catch { /* no storage */ }
+  function build() {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    master = ctx.createGain(); master.gain.value = 0; master.connect(ctx.destination);
+    const len = ctx.sampleRate * 3, buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch); let b = 0; for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; b = 0.97 * b + 0.03 * w; d[i] = w * 0.6 + b * 2.5; } }
+    const layer = (lo, hi, gain) => {
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.playbackRate.value = 0.9 + Math.random() * 0.2;
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = lo;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = hi;
+      const g = ctx.createGain(); g.gain.value = gain;
+      src.connect(hp).connect(lp).connect(g).connect(master); src.start();
+    };
+    layer(500, 5200, 0.22);      // hiss of the rain
+    layer(80, 700, 0.35);        // the heavier patter on roofs and leaves
+  }
+  function drip() {
+    if (!ctx || !wanted || muted) return;
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime, f = 1400 + Math.random() * 2600;
+    o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 0.55, t + 0.05);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05 + Math.random() * 0.05, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.08);
+    dripTimer = setTimeout(drip, 60 + Math.random() * 260);
+  }
+  function update() {
+    const on = wanted && !muted;
+    if (on && !ctx) { try { build(); } catch (e) { console.warn('rain sound', e); return; } }
+    if (!ctx) return;
+    if (on && ctx.state === 'suspended') ctx.resume();
+    master.gain.cancelScheduledValues(ctx.currentTime);
+    master.gain.linearRampToValueAtTime(on ? 0.5 : 0, ctx.currentTime + 1.2);
+    clearTimeout(dripTimer); if (on) drip();
+  }
+  // browsers only start sound after a click or key press: try again on the first one
+  const kick = () => { if (wanted && !muted) update(); };
+  addEventListener('pointerdown', kick); addEventListener('keydown', kick);
+  return {
+    set(on) { wanted = on; update(); },
+    get muted() { return muted; },
+    toggleMute() { muted = !muted; try { localStorage.setItem('um3d-rain-sound', muted ? 'off' : 'on'); } catch { /* no storage */ } update(); return muted; },
+  };
+})();
+function syncSoundBtn() {
+  const b = $('#soundBtn'); if (!b) return;
+  b.hidden = !rainy; b.setAttribute('aria-pressed', String(!rainSound.muted));
+  b.title = rainSound.muted ? 'Play the rain sound' : 'Mute the rain';
+  b.classList.toggle('muted', rainSound.muted);
+}
+$('#soundBtn').onclick = () => { rainSound.toggleMute(); syncSoundBtn(); };
+queueMicrotask(() => applyWeather());
+function setWeather(on) { rainy = on; try { localStorage.setItem('um3d-weather', on ? 'rain' : 'sunny'); } catch { /* no storage */ } applyWeather(); }
+$('#weatherBtn').onclick = () => setWeather(!rainy);
 function setTheme(on) { dark = on; try { localStorage.setItem('um3d-theme', on ? 'dark' : 'light'); } catch { /* no storage */ } applyTheme(); }
 $('#themeBtn').onclick = () => setTheme(!dark);
 document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -605,7 +713,13 @@ document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 let three = null, replacedIds = [];
 async function load3D() {
   try {
-    const { add3D, ASSETS } = await import('./scene3d.js?v=36');
+    const { loadTerrain } = await import('./terrain.js?v=4');
+    ($('#statusTxt') || {}).textContent = 'Loading terrain';
+    if (await loadTerrain()) {                                    // the map and the 3D layer stand on the same ground
+      if (!map.getSource('terrain')) map.addSource('terrain', { ...style.sources.dem });
+      map.setTerrain({ source: 'terrain', exaggeration: 1 });
+    }
+    const { add3D, ASSETS } = await import('./scene3d.js?v=57');
     ($('#statusTxt') || {}).textContent = 'Loading 3D greenery';
     three = await add3D(map, D, { beforeId: 'zone-label', onProgress: (n, t) => (($('#statusTxt') || {}).textContent = `3D models ${n}/${t}`) });
     replacedIds = three.replaced;
@@ -621,7 +735,7 @@ async function load3D() {
     map.setLayerZoomRange('trees', 10, 13.5); // flat tree dots only when zoomed far out; 3D trees take over
     three.setGreenery(layers.trees);
     ($('#statusTxt') || {}).textContent = `OSM · ${(D.fetched || '').slice(0, 10)}`;
-    const used = Object.keys(three.counts).map((k) => ASSETS[k]);
+    const used = Object.keys(three.counts).map((k) => ASSETS[k]).filter(Boolean);   // (canopyFill is drawn in code, not a model)
     ($('#modelCredits') || {}).innerHTML = used.map((a) => `<a href="https://polyfork.dev/asset/${a.slug}" target="_blank" rel="noopener">${esc(a.name)}</a>`).join(' · ')
       + ' by <a href="https://polyfork.dev" target="_blank" rel="noopener">Polyfork</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.';
     if ($('#landmarkSources')) $('#landmarkSources').innerHTML = Object.entries(three.sources).map(([k, list]) => {
@@ -630,26 +744,26 @@ async function load3D() {
     }).join('');
     console.info('3D instances', JSON.stringify(three.counts));
     // explore mode + bus routes with live positions
-    const { setupExplore, EXPLORE_MODELS } = await import('./explore.js?v=45');
+    const { setupExplore, EXPLORE_MODELS } = await import('./explore.js?v=69');
     const ex = await setupExplore({ map, D, three });
     window.__um.explore = ex;
     // directions: A → B on foot, by car or by bus
-    const { setupDirections } = await import('./directions.js?v=32');
+    const { setupDirections } = await import('./directions.js?v=37');
     window.__um.directions = setupDirections({ map, D, explore: ex, places: directionPlaces(), onOpen: () => { $('#info').hidden = true; $('#legend').hidden = true; } });
     // the game world: 3D streets, furniture, parked cars, traffic and pedestrians
     try {
-      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=47');
+      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=63');
       window.__um.world = await setupWorld({ map, D, three, explore: ex, planner: window.__um.directions.planner, onStatus: (t) => (($('#statusTxt') || {}).textContent = t) });
       ($('#modelCredits') || {}).innerHTML += ' Streets: ' + Object.values(WORLD_MODELS).map((a) => `<a href="https://polyfork.dev/asset/${a.slug}" target="_blank" rel="noopener">${esc(a.name)}</a>`).join(' · ') + ' by Polyfork (CC BY 4.0).';
       console.info('world', JSON.stringify(window.__um.world.counts));
       applyTheme();
     } catch (err) { console.error('world layer failed', err); }
     $('#exMenu').onclick = (e) => {
-      const li = e.target.closest('li[data-ex]'); if (!li) return; $('#exMenu').hidden = true;
+      const li = e.target.closest('[data-ex]'); if (!li) return; $('#exMenu').hidden = true;
       if (li.dataset.ex === 'directions') { window.__um.directions.open(); return; }
       const [m, r] = li.dataset.ex.split(':'); closeInfo(); ex.enter(m, r);
     };
-    $('#exBtn').onclick = (e) => { e.stopPropagation(); $('#exMenu').hidden = !$('#exMenu').hidden; };
+    $('#exBtn').onclick = (e) => { e.stopPropagation(); toggleDrop('#exMenu'); };
     ($('#modelCredits') || {}).innerHTML += ' People and vehicles: ' + Object.values(EXPLORE_MODELS).map((a) => `<a href="https://polyfork.dev/asset/${a.slug}" target="_blank" rel="noopener">${esc(a.name)}</a>`).join(' · ') + ' by Polyfork (CC BY 4.0).';
   } catch (err) {
     console.error('3D layer failed', err);

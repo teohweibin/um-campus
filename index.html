@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f8f5eb">
 <title>UM Campus Map</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta name="description" content="Unofficial hand-drawn style 3D map of the Universiti Malaya campus, built from OpenStreetMap data.">
-<link rel="stylesheet" href="style.css?v=43">
+<link rel="stylesheet" href="style.css?v=57">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script type="importmap">
@@ -20,7 +21,7 @@
 <header class="top">
   <div class="identity">
     <span class="brand-icon" aria-hidden="true">
-      <svg viewBox="0 0 48 48"><path d="M6 31 24 22l18 9-18 9Z" fill="#c9dfa8" stroke="#6f8a5c"/><path d="m13 24 11-6 11 6-11 6Z" fill="#f0e3cb" stroke="#867a6c"/><path d="m13 24 11 6v9l-11-6Z" fill="#7aa0a8" stroke="#46616b"/><path d="m24 30 11-6v9l-11 6Z" fill="#46616b" stroke="#33494f"/><path d="m19 21 5-11 5 11-5 3Z" fill="#46616b" stroke="#33494f"/></svg>
+      <svg viewBox="0 0 64 64"><path class="brand-pin" d="M32 3c11.6 0 21 9 21 20.3C53 37.5 32 61 32 61S11 37.5 11 23.3C11 12 20.4 3 32 3Z"/><circle cx="32" cy="23" r="14" fill="#f6f3e9"/><path d="M19 29.5c3-4 6.5-5.5 10-4.5s6 3.5 9 3 6-2.5 7-2.5v4.6a14 14 0 0 1-26 0Z" fill="#c9dfa8"/><path d="M33 31.5c3 0 6-.6 9-1.6a14 14 0 0 1-3.6 4.6c-2 .2-4-.4-5.4-1.4Z" fill="#9cc3cf"/><path d="M24 27.5 30 24.5v-8l-6 3Z" fill="#7aa0a8"/><path d="M30 24.5 36 27.5v-8l-6-3Z" fill="#33494f"/><path d="M24 19.5 30 16.5l6 3-6 3Z" fill="#f0e3cb"/><path d="M27.5 18 30 13l2.5 5-2.5 1.2Z" fill="#33494f"/></svg>
     </span>
     <span class="wordmark">UM Campus</span>
   </div>
@@ -30,9 +31,19 @@
       <input id="search" type="search" autocomplete="off" placeholder="Find a building, faculty or KK">
       <ul id="results" hidden></ul>
     </div>
-    <button class="button icon-only" id="themeBtn" aria-pressed="false" title="Switch to night (street lights on)">
-      <svg viewBox="0 0 20 20" class="symbol moon"><path d="M15.5 12.6A6.5 6.5 0 0 1 7.4 4.5a6.5 6.5 0 1 0 8.1 8.1Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+    <button class="button state-btn" id="weatherBtn" aria-pressed="false" title="Weather: sunny. Click to make it rain">
+      <svg viewBox="0 0 20 20" class="symbol sunny"><circle cx="7.5" cy="7.5" r="2.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7.5 2.2v1.3M2.2 7.5h1.3M3.8 3.8l.9.9M11.2 3.8l-.9.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M8 16.5a2.8 2.8 0 0 1 .3-5.6 3.6 3.6 0 0 1 6.9 1.3 2.2 2.2 0 0 1-.3 4.3Z" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+      <svg viewBox="0 0 20 20" class="symbol rainy"><path d="M6 12.5a3.5 3.5 0 0 1 .4-7 4.5 4.5 0 0 1 8.5 1.6 2.7 2.7 0 0 1-.4 5.4Z" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m7 14.5-1 2.5m4.5-2.5-1 2.5m4.5-2.5-1 2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <span class="state-lbl sunny">Sunny</span><span class="state-lbl rainy">Rain</span>
+    </button>
+    <button class="button icon-only" id="soundBtn" aria-pressed="true" title="Mute the rain" hidden>
+      <svg viewBox="0 0 20 20" class="symbol on"><path d="M3.5 8h3l4-3.5v11l-4-3.5h-3Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13.5 7.2a4 4 0 0 1 0 5.6M15.6 5.2a7 7 0 0 1 0 9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <svg viewBox="0 0 20 20" class="symbol off"><path d="M3.5 8h3l4-3.5v11l-4-3.5h-3Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="m13.5 8 4 4m0-4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </button>
+    <button class="button state-btn" id="themeBtn" aria-pressed="false" title="Day. Click for night (street lights on)">
       <svg viewBox="0 0 20 20" class="symbol sun"><circle cx="10" cy="10" r="3.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <svg viewBox="0 0 20 20" class="symbol moon"><path d="M15.5 12.6A6.5 6.5 0 0 1 7.4 4.5a6.5 6.5 0 1 0 8.1 8.1Z" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+      <span class="state-lbl sun">Day</span><span class="state-lbl moon">Night</span>
     </button>
     <button class="button" id="notesBtn">
       <svg viewBox="0 0 20 20" class="symbol"><path d="M3 4.5c2.5-1 4.8-1 7 .5v11c-2.2-1.5-4.5-1.5-7-.5Zm14 0c-2.5-1-4.8-1-7 .5v11c2.2-1.5 4.5-1.5 7-.5Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
@@ -53,10 +64,13 @@
         <ul class="menu" id="exMenu" hidden>
           <li data-ex="directions"><b>➜</b>Directions: from here to there</li>
           <li data-ex="walk"><b>●</b>Walk the streets</li>
+          <li data-ex="bike"><b>●</b>Ride a bike</li>
           <li data-ex="drive"><b>●</b>Drive a car</li>
-          <li data-ex="bus:T789"><b style="color:#008716">●</b>Ride bus T789</li>
-          <li data-ex="bus:T815"><b style="color:#d9822b">●</b>Ride bus T815</li>
-          <li class="menu-note">Live buses</li>
+          <li class="menu-note">Public transport</li>
+          <li class="shuttle-row"><span data-ex="bus:T789" style="--c:#008716">T789</span><span data-ex="bus:T815" style="--c:#d9822b">T815</span></li>
+          <li class="menu-note">UM Shuttle</li>
+          <li class="shuttle-row"><span data-ex="bus:AB" style="--c:#2f5fd0">AB</span><span data-ex="bus:BA" style="--c:#7b4fc9">BA</span><span data-ex="bus:C" style="--c:#c23a6b">C</span><span data-ex="bus:D" style="--c:#0f8f7f">D</span><span data-ex="bus:E" style="--c:#b07b12">E</span><span data-ex="bus:R13" style="--c:#5b6b78">13</span></li>
+          <li class="menu-note">Running now</li>
           <ul class="buslist" id="busList"><li class="muted">Checking live feed…</li></ul>
         </ul>
       </div>
@@ -79,6 +93,7 @@
           <li data-g="boundary"><i class="dash"></i>Campus boundary</li>
           <li data-g="T789"><i style="background:#008716"></i>Bus T789</li>
           <li data-g="T815"><i style="background:#d9822b"></i>Bus T815</li>
+          <li data-g="shuttle"><i class="dash" style="border-color:#2f5fd0"></i>UM Shuttle</li>
         </ul>
       </div>
       </div>
@@ -124,6 +139,6 @@
   <div class="drawer-body" id="drawerBody"></div>
 </aside>
 
-<script type="module" src="app.js?v=57"></script>
+<script type="module" src="app.js?v=120"></script>
 </body>
 </html>

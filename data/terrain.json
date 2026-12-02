@@ -1,0 +1,10 @@
+{
+ "n": 701,
+ "half": 2100.0,
+ "step": 6.0,
+ "zoom": 14,
+ "min": -50.21,
+ "max": 187.54,
+ "encoding": "uint16 little-endian, (metres + 50) * 100, rows from north, columns from west",
+ "source": "AWS Terrain Tiles (Terrarium), https://registry.opendata.aws/terrain-tiles/"
+}

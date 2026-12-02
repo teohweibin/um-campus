@@ -354,11 +354,53 @@ function zabaLibrary(D, byId) {
   return { group: k.build(), replaces: ['way/995983168'] };
 }
 
+// the "I ❤ UM" sign on the east shore of Tasik Varsiti (not in OpenStreetMap; placed by hand):
+// a dark plinth, navy U and M on short posts, a red heart and a grey I above, and the lake-rules board beside it
+function loveSignLake(D) {
+  const L = (D.landmarks || []).find((l) => l.id === 'iloveum_lake'); if (!L) throw new Error('no iloveum_lake');
+  const g = new THREE.Group(), DEP = 0.1;
+  const mat = (hex) => new THREE.MeshLambertMaterial({ color: hex });
+  const navy = mat(0x22307e), red = mat(0xd3262c), grey = mat(0xb9bcc0), dark = mat(0x3a3f44), post = mat(0x1c1f22), blue = mat(0x2a4f96), white = mat(0xf2f2ee);
+  const ext = (shape, m, x, y) => { const geo = new THREE.ExtrudeGeometry(shape, { depth: DEP, bevelEnabled: false }); geo.translate(0, 0, -DEP / 2); const o = new THREE.Mesh(geo, m); o.position.set(x, y, 0); g.add(o); return o; };
+  const box = (w, h, d, m, x, y, z = 0) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y + h / 2, z); g.add(o); return o; };
+  const poly = (pts) => { const sh = new THREE.Shape(); pts.forEach(([x, y], i) => (i ? sh.lineTo(x, y) : sh.moveTo(x, y))); sh.closePath(); return sh; };
+  // plinth
+  box(2.3, 0.45, 0.6, dark, 0, 0);
+  // U: two uprights joined by a round bottom
+  const W = 0.62, H = 0.72, T = 0.17, r = W / 2, B0 = 0.62;
+  const U = new THREE.Shape(); U.moveTo(0, H); U.lineTo(0, r); U.absarc(r, r, r, Math.PI, 2 * Math.PI, false); U.lineTo(W, H); U.lineTo(W - T, H); U.lineTo(W - T, r);
+  U.absarc(r, r, r - T, 2 * Math.PI, Math.PI, true); U.lineTo(T, H); U.closePath();
+  ext(U, navy, -0.92, B0);
+  // M
+  const MW = 0.86;
+  ext(poly([[0, 0], [0, H], [T, H], [MW / 2, H * 0.4], [MW - T, H], [MW, H], [MW, 0], [MW - T, 0], [MW - T, H * 0.62], [MW / 2, H * 0.12], [T, H * 0.62], [T, 0]]), navy, -0.1, B0);
+  // heart above, between the U and the M
+  const hs = new THREE.Shape(), k = 0.42;
+  hs.moveTo(0, -k * 0.95); hs.bezierCurveTo(-k * 0.5, -k * 0.45, -k * 1.05, -k * 0.05, -k * 1.0, k * 0.42);
+  hs.bezierCurveTo(-k * 0.95, k * 0.95, -k * 0.25, k * 1.05, 0, k * 0.55);
+  hs.bezierCurveTo(k * 0.25, k * 1.05, k * 0.95, k * 0.95, k * 1.0, k * 0.42);
+  hs.bezierCurveTo(k * 1.05, -k * 0.05, k * 0.5, -k * 0.45, 0, -k * 0.95);
+  ext(hs, red, -0.38, 1.82);
+  // grey I with serifs, beside the heart
+  ext(poly([[-0.17, 0], [0.17, 0], [0.17, 0.1], [0.07, 0.1], [0.07, 0.62], [0.17, 0.62], [0.17, 0.72], [-0.17, 0.72], [-0.17, 0.62], [-0.07, 0.62], [-0.07, 0.1], [-0.17, 0.1]]), grey, -0.98, 1.38);
+  // posts
+  for (const x of [-0.84, -0.4, 0.0, 0.66]) box(0.04, B0 - 0.45 + 0.05, 0.04, post, x, 0.4);
+  box(0.04, 0.45, 0.04, post, -0.38, 1.3); box(0.04, 0.2, 0.04, post, -0.98, 1.3);
+  // lake-rules board to the right
+  box(0.06, 1.95, 0.06, post, 1.75, 0, -0.3);
+  box(0.62, 0.6, 0.03, blue, 1.75, 1.45, -0.26);
+  for (const [dx, dy] of [[-0.15, 0.17], [0.15, 0.17], [0, 0.0]]) { const c = new THREE.Mesh(new THREE.CircleGeometry(0.09, 16), white); c.position.set(1.75 + dx, 1.75 + dy, -0.24); g.add(c); }
+  // the front faces the lakeside path (east-south-east), with the lake behind it
+  g.position.set(L.c[0], 0, -L.c[1]); g.rotation.y = 1.13;
+  g.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+  return { group: g, replaces: [] };
+}
+
 export function buildLandmarks(D) {
   const index = new Map(D.buildings.map((b, i) => [b.id, i]));
   const byId = (id) => (index.has(id) ? D.buildings[index.get(id)] : null);
   const out = { group: new THREE.Group(), replaces: [], models: {} };
-  for (const [key, fn] of [['dtc', dewanTunkuCanselor], ['library', mainLibrary], ['eng', engineeringTower], ['masjid', masjidArRahman], ['museum', museumAsianArt], ['zaba', zabaLibrary]]) {
+  for (const [key, fn] of [['dtc', dewanTunkuCanselor], ['library', mainLibrary], ['eng', engineeringTower], ['masjid', masjidArRahman], ['museum', museumAsianArt], ['zaba', zabaLibrary], ['iloveum_lake', loveSignLake]]) {
     try {
       const m = fn(D, byId);
       out.group.add(m.group);

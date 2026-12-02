@@ -6,8 +6,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { buildLandmarks, LANDMARK_SOURCES } from './landmarks.js?v=12';
+import { buildLandmarks, LANDMARK_SOURCES } from './landmarks.js?v=15';
 import { styleFor } from './styles.js?v=12';
+import { elev, flattenOnGround, flattenArray, setCamPos } from './terrain.js?v=4';
 
 const CDN = 'https://polyfork.dev/cdn/';
 // asset key -> Polyfork slug, real-world target height range (m)
@@ -100,7 +101,7 @@ async function loadAsset(loader, key) {
 // ----------------------------------------------------------------------------- placement
 function placeAll(D, replaced) {
   const P = []; // [assetKey, x, y, height, rotation, lodGroup]
-  const add = (k, x, y, lod, hMul = 1) => { const [h0, h1] = ASSETS[k].h; P.push([k, x, y, (h0 + rnd() * (h1 - h0)) * hMul, rnd() * Math.PI * 2, lod]); };
+  const add = (k, x, y, lod, hMul = 1, hAbs = 0) => { const [h0, h1] = ASSETS[k].h; P.push([k, x, y, hAbs || (h0 + rnd() * (h1 - h0)) * hMul, rnd() * Math.PI * 2, lod]); };
 
   // what is where: buildings and roads, for keeping plants out of walls and carriageways
   const bgrid = new Grid(25), rgrid = new Grid(25);
@@ -121,7 +122,16 @@ function placeAll(D, replaced) {
   const inCampus = (x, y) => D.campus.some((f) => pip([x, y], f));
 
   // 1. trees (mapped + woodland fill from build_site_data): rainforest mix in woods, shade trees and palms elsewhere
-  for (const [x, y, decor] of D.trees) {
+  const fillTrees = [];
+  for (const [x, y, decor, hReal] of D.trees) {
+    if (decor === 3) { if (free(x, y, 0.3)) fillTrees.push([x, y, hReal]); continue; }   // canopy fill: cheap trees, drawn below
+    if (decor === 2) {                                  // a real crown from the canopy height map, at its measured height
+      if (!free(x, y, 0.3)) continue;
+      const k = hReal >= 15 ? pick([['shade', 4], ['lineside', 2], ['sculpt', 1]]) : hReal >= 9 ? pick([['lineside', 3], ['shade', 2], ['sculpt', 2], ['palm', 0.6]])
+        : hReal >= 6 ? pick([['sculpt', 3], ['lineside', 1], ['palm', 1]]) : pick([['treefern', 2], ['sculpt', 1], ['banana', 1]]);
+      add(k, x, y, 'trees', 1, hReal);
+      continue;
+    }
     if (!free(x, y, 0.5)) continue;
     const k = decor ? pick([['shade', 4], ['lineside', 3], ['sculpt', 1], ['treefern', 1.5], ['palm', 0.4]])
       : pick([['shade', 5], ['lineside', 2.5], ['palm', 1.5], ['sculpt', 1]]);
@@ -193,13 +203,14 @@ function placeAll(D, replaced) {
       const ux = (bx - ax) / L, uy = (by - ay) / L;
       for (let t = acc; t < L; t += every) {
         const x = ax + ux * t + uy * off, y = ay + uy * t - ux * off;
-        if (inCampus(x, y) && free(x, y, 0.4)) P.push([key, x, y, ASSETS[key].h[0], Math.atan2(uy, ux) + Math.PI / 2, lod]);
+        if (inCampus(x, y) && free(x, y, 0.4)) P.push([key, x, y, ASSETS[key].h[0], Math.atan2(uy, ux) + (key === 'bench' ? 0 : Math.PI / 2), lod]);   // benches lie along the path
       }
       acc = ((acc - L) % every + every) % every;
     }
   };
   for (const r of D.roads) if (['primary', 'secondary', 'tertiary', 'unclassified', 'residential'].includes(r.k)) lampSide(r, 32, 'lamp', r.w / 2 + 1.6, 'furniture');
   for (const r of D.paths) if (r.k === 'footway' && rnd() < 0.5) lampSide(r, 70, 'bench', r.w / 2 + 0.9, 'furniture');
+  P.fillTrees = fillTrees;                              // canopy fill trees travel with the placements
   return P;
 }
 
@@ -217,7 +228,7 @@ function facades(D, replaced, styleFor) {
   };
   for (const [i, b] of D.buildings.entries()) {
     if (!b.u || replaced.has(i) || (b.a || 0) < 60 || b.h < 3.2) continue;
-    const st = styleFor(b, D.zones);
+    const st = styleFor(b, D.zones), w0 = W.p.length, a0 = A.p.length;
     const lv = +b.lv || 0, FL = lv ? Math.min(Math.max(b.h / lv, 3), 4.5) : 3.6, base = b.mh || 0, floors = Math.min(Math.floor((b.h - base) / FL), 30);
     const f = b.f, n = f.length / 2;
     let Ar = 0; for (let k = 0; k < n - 1; k++) Ar += f[k * 2] * f[k * 2 + 3] - f[k * 2 + 2] * f[k * 2 + 1];
@@ -256,6 +267,7 @@ function facades(D, replaced, styleFor) {
     }
     // pitched roofs where the photographs show them (only on simple, low footprints)
     if (st.roof === 'hip' && b.h <= 16 && n >= 4) hipRoof(A, push, b, st.roofColour || '#a8583c');
+    flattenArray(W.p, w0, W.p.length, b.c[0], b.c[1]); flattenArray(A.p, a0, A.p.length, b.c[0], b.c[1]);   // level on the slope
   }
   const mesh = (buf) => {
     const g = new THREE.BufferGeometry();
@@ -281,6 +293,7 @@ function campusBlocks(D, replaced) {
     g.rotateX(-Math.PI / 2); g.translate(0, b.mh || 0, 0); g.deleteAttribute('uv');
     if (g.index) g = g.toNonIndexed();
     const n = g.attributes.position.count;
+    flattenOnGround(g.attributes.position, 0, n, b.c[0], b.c[1]);   // flat roof, walls down to the slope
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     geos.push(g); ranges.push([i, v0, v0 + n]); v0 += n;
   }
@@ -299,6 +312,29 @@ function campusBlocks(D, replaced) {
     c.needsUpdate = true;
   };
   return mesh;
+}
+
+// landmarks are hand-built flat: move each one's vertices so it stands level on its own ground (centre of its
+// footprint), with ground-level parts reaching down the slope. Geometries shared by several meshes are left to
+// follow the slope as they are.
+function levelLandmarks(group) {
+  group.updateMatrixWorld(true);
+  const uses = new Map(); group.traverse((o) => { if (o.isMesh) uses.set(o.geometry, (uses.get(o.geometry) || 0) + 1); });
+  const box = new THREE.Box3(), c = new THREE.Vector3(), v = new THREE.Vector3(), inv = new THREE.Matrix4(), d = new THREE.Vector3();
+  for (const lmk of group.children) {
+    box.setFromObject(lmk); if (box.isEmpty()) continue; box.getCenter(c);
+    const ha = elev(c.x, -c.z), y0 = box.min.y;
+    lmk.traverse((o) => {
+      if (!o.isMesh || uses.get(o.geometry) > 1 || o.isInstancedMesh) return;
+      const pos = o.geometry.attributes.position; inv.copy(o.matrixWorld).invert();
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+        const e = elev(v.x, -v.z), y = v.y - y0, want = (y < 0.3 ? Math.min(e, ha) - 0.6 + y : ha + y) - e;
+        d.set(0, want - v.y, 0); v.y = want; v.applyMatrix4(inv); pos.setXYZ(i, v.x, v.y, v.z);
+      }
+      pos.needsUpdate = true; o.geometry.computeBoundingSphere(); o.geometry.computeBoundingBox();
+    });
+  }
 }
 
 // hipped roof on the footprint's minimum-area rectangle, if the footprint is close to that rectangle
@@ -327,22 +363,66 @@ function hipRoof(buf, push, b, hex) {
 // ----------------------------------------------------------------------------- the MapLibre custom layer
 export async function add3D(map, D, { onProgress, beforeId } = {}) {
   const origin = maplibregl.MercatorCoordinate.fromLngLat([D.origin.lon, D.origin.lat], 0);
-  const s = origin.meterInMercatorCoordinateUnits();
+  const s = origin.meterInMercatorCoordinateUnits();             // heights: MapLibre's own metre
+  // ground: the data's local metres are x = Δlon · 111 320 cos(lat0), y = Δlat · 110 574 (as in explore.js and the
+  // build scripts); in Mercator units that is 1 / (360 · kx) per metre east and 1 / (360 · cos · 110 574) per metre
+  // north. (MapLibre's metre, from a 6 371 008.8 m sphere, is 0.1 % off east and 0.6 % off north.)
+  const cos0 = Math.cos(D.origin.lat * Math.PI / 180), SX = 1 / (360 * 111320 * cos0), SY = 1 / (360 * 110574 * cos0);
   const modelMatrix = new THREE.Matrix4().makeTranslation(origin.x, origin.y, origin.z)
-    .scale(new THREE.Vector3(s, -s, s)).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
+    .scale(new THREE.Vector3(SX, -SY, s)).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
 
+  const _mm = new THREE.Matrix4(), _inv = new THREE.Matrix4(), _cp = new THREE.Vector3();
   const scene = new THREE.Scene();
   const hemi = new THREE.HemisphereLight(0xffffff, 0xb9ad96, 2.1);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff4e0, 1.3);
   sun.position.set(-0.6, 1, 0.45);
   scene.add(sun);
+  // ---- sun shadows: the sun stands where it really is over KL at this moment; buildings and trees cast shadows
+  // within a box that follows the view, onto the streets and onto a clear "shadow catcher" over the map
+  const SH = 170;                                                  // half-size of the shadowed square, metres
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -SH, right: SH, top: SH, bottom: -SH, near: 1, far: 900 });
+  sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.35;
+  scene.add(sun.target);
+  const catcherMat = new THREE.ShadowMaterial({ opacity: 0.26, depthWrite: false });
+  const catcher = new THREE.Mesh(new THREE.PlaneGeometry(SH * 2, SH * 2, 85, 85).rotateX(-Math.PI / 2), catcherMat);   // fine grid: it lies on the slopes
+  catcher.receiveShadow = true; catcher.renderOrder = 1; catcher.frustumCulled = false; scene.add(catcher);
+  const lat0r = (D.origin.lat * Math.PI) / 180, kx0 = 111320 * Math.cos(lat0r);
+  function sunNow() {                                              // elevation and azimuth (radians) for UM right now
+    const t = layer.sunAt ? new Date(layer.sunAt) : new Date(), start = Date.UTC(t.getUTCFullYear(), 0, 0), day = (t - start) / 864e5;
+    const decl = (23.44 * Math.PI / 180) * Math.sin((2 * Math.PI * (284 + day)) / 365);
+    const solar = t.getUTCHours() + t.getUTCMinutes() / 60 + D.origin.lon / 15;   // local solar time, hours
+    const H = ((solar - 12) * 15 * Math.PI) / 180;
+    const el = Math.asin(Math.sin(lat0r) * Math.sin(decl) + Math.cos(lat0r) * Math.cos(decl) * Math.cos(H));
+    const az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(lat0r) - Math.tan(decl) * Math.cos(lat0r)) + Math.PI;
+    return { el, az };
+  }
+  let shadowKey = '', shadowTick = 0;
+  const shadowsWanted = () => !layer.night && !layer.rain;
+  function placeSun() {
+    const { el, az } = sunNow(), up = Math.max(el, 0.25);           // keep a usable angle near dawn and dusk
+    const dx = Math.cos(up) * Math.sin(az), dy = Math.cos(up) * Math.cos(az), dz = Math.sin(up);   // east, north, up
+    const c = map.getCenter(), step = (SH * 2) / 2048 * 4;          // snap to whole shadow texels: no shimmering
+    const fx = Math.round(((c.lng - D.origin.lon) * kx0) / step) * step, fy = Math.round(((c.lat - D.origin.lat) * 110574) / step) * step;
+    const gz = elev(fx, fy);
+    sun.target.position.set(fx, gz, -fy);
+    sun.position.set(fx + dx * 400, gz + dz * 400, -(fy + dy * 400));
+    catcher.position.set(fx, 0.03, -fy);
+    const on = shadowsWanted() && el > 0.05 && map.getZoom() >= 15.5;
+    catcher.visible = on;
+    const key = `${fx},${fy},${Math.round(az * 50)},${Math.round(el * 50)},${on}`;
+    if (key !== shadowKey || ++shadowTick % 90 === 0) { shadowKey = key; renderer.shadowMap.needsUpdate = on; }
+    return on;
+  }
   const groups = { trees: new THREE.Group(), shrubs: new THREE.Group(), ground: new THREE.Group(), furniture: new THREE.Group(), windows: new THREE.Group() };
   Object.values(groups).forEach((g) => scene.add(g));
 
   // landmarks
   const lm = buildLandmarks(D);
   scene.add(lm.group);
+  levelLandmarks(lm.group);
   const replaced = new Set(lm.replaces);
   const blocks = campusBlocks(D, replaced);
   blocks.userData.recolour((b) => styleFor(b, D.zones).wall);
@@ -366,6 +446,9 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
   })();
   groups.windows.add(litWin);
   groups.facade = new THREE.Group(); groups.facade.add(fac.facade); scene.add(groups.facade);
+  blocks.castShadow = blocks.receiveShadow = true;
+  lm.group.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+  fac.facade.receiveShadow = true;
 
   const camera = new THREE.Camera();
   let renderer;
@@ -374,12 +457,19 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     onAdd(m, gl) {
       renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: true });
       renderer.autoClear = false;
+      renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.autoUpdate = false;                       // redrawn only when the view or the sun moves
       this.renderer = renderer;                                    // exposed for profiling (renderer.info)
     },
     render(gl, matrix) {
       const z = map.getZoom();
       for (const [k, g] of Object.entries(groups)) g.visible = z >= LOD[k] && (k === 'windows' || k === 'furniture' || (k === 'facade' ? layer.realistic !== false : layer.greenery !== false));
-      camera.projectionMatrix = new THREE.Matrix4().fromArray(matrix).multiply(modelMatrix);
+      // with terrain on, MapLibre lifts its own camera by the ground height at the centre but leaves that out of
+      // the matrix it hands custom layers: take it off here so heights above sea level land on the map's ground
+      _mm.copy(modelMatrix); _mm.elements[14] -= (map.transform.elevation || 0) * s;
+      camera.projectionMatrix = new THREE.Matrix4().fromArray(matrix).multiply(_mm);
+      _cp.set(0, 0, -1).applyMatrix4(_inv.copy(camera.projectionMatrix).invert()); setCamPos(_cp);   // the eye, for crowns that fade near it
+      placeSun();
       renderer.resetState();
       renderer.render(scene, camera);
     },
@@ -409,7 +499,7 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
   } catch (err) { console.warn('models/models.json', err); }
 
   // greenery and furniture: load the models, then instance them in spatial chunks
-  const P = placeAll(D, replaced);
+  const P = placeAll(D, replaced), fillTrees = P.fillTrees || [];
   const need = [...new Set(P.map((p) => p[0]))];
   const loader = new GLTFLoader();
   const assets = {};
@@ -428,10 +518,11 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
   }
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   const counts = {};
+  const treeMat = material.clone(); treeMat.userData.camFade = true;   // crowns dissolve round the camera
   for (const [key, list] of buckets) {
     const [k, lod] = key.split('|');
     const a = assets[k];
-    const mesh = new THREE.InstancedMesh(a.geo, material, list.length);
+    const mesh = new THREE.InstancedMesh(a.geo, lod === 'trees' ? treeMat : material, list.length);
     list.forEach(([, x, y, h, rot], i) => {
       const f = h / a.height;
       mesh.setMatrixAt(i, m4.compose(v.set(x, 0, -y), q.setFromAxisAngle(up, rot), sc.set(f, f, f)));
@@ -439,24 +530,78 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
     mesh.userData.lod = lod; mesh.userData.cx = mesh.boundingSphere.center.x; mesh.userData.cy = -mesh.boundingSphere.center.z; mesh.userData.r = mesh.boundingSphere.radius;
+    if (lod === 'trees') mesh.castShadow = true;
     groups[lod].add(mesh);
     counts[k] = (counts[k] || 0) + list.length;
+  }
+  // canopy fill: a simple trunk and faceted crown (~30 triangles) per tree, at its measured height, in chunks
+  if (fillTrees.length) {
+    const part = (g, col) => { if (g.index) g = g.toNonIndexed(); const n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) c.set(col, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.deleteAttribute('uv'); return g; };
+    const trunk = part(new THREE.CylinderGeometry(0.05, 0.08, 0.55, 5).translate(0, 0.275, 0), [0.36, 0.27, 0.19]);
+    const crown = part(new THREE.IcosahedronGeometry(1, 0).scale(0.33, 0.27, 0.33).translate(0, 0.7, 0), [0.62, 0.9, 0.5]);
+    const merged = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal', 'color']) {
+      const a = trunk.attributes[name].array, b = crown.attributes[name].array, out = new Float32Array(a.length + b.length);
+      out.set(a); out.set(b, a.length); merged.setAttribute(name, new THREE.BufferAttribute(out, 3));
+    }
+    const fb = new Map();
+    for (const t of fillTrees) { const k = Math.floor(t[0] / CHUNK) + ',' + Math.floor(t[1] / CHUNK); if (!fb.has(k)) fb.set(k, []); fb.get(k).push(t); }
+    const col = new THREE.Color();
+    for (const list of fb.values()) {
+      const mesh = new THREE.InstancedMesh(merged, treeMat, list.length);
+      list.forEach(([x, y, h], i) => {
+        const w = h * (0.85 + rnd() * 0.35);
+        mesh.setMatrixAt(i, m4.compose(v.set(x, 0, -y), q.setFromAxisAngle(up, rnd() * Math.PI * 2), sc.set(w, h, w)));
+        mesh.setColorAt(i, col.setHSL(0.27 + rnd() * 0.06, 0.45, 0.42 + rnd() * 0.16));   // a deeper green, near the Polyfork trees
+      });
+      mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      mesh.userData.lod = 'trees'; mesh.userData.cx = mesh.boundingSphere.center.x; mesh.userData.cy = -mesh.boundingSphere.center.z; mesh.userData.r = mesh.boundingSphere.radius;
+      mesh.castShadow = true;
+      groups.trees.add(mesh);
+    }
+    counts.canopyFill = fillTrees.length;
+  }
+  // contact shadows under every tree: a soft dark disc about the size of its crown, in the same chunks as the trees
+  {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d');
+    const gr = g.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,0.85)'); gr.addColorStop(0.6, 'rgba(0,0,0,0.45)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+    const smat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), color: 0x000000, transparent: true, opacity: 0.32, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const sg = new THREE.PlaneGeometry(1, 1); sg.rotateX(-Math.PI / 2);
+    const all = [...P.filter((p) => p[5] === 'trees').map((p) => [p[1], p[2], p[3]]), ...fillTrees];
+    const sb = new Map();
+    for (const t of all) { const k = Math.floor(t[0] / CHUNK) + ',' + Math.floor(t[1] / CHUNK); if (!sb.has(k)) sb.set(k, []); sb.get(k).push(t); }
+    for (const list of sb.values()) {
+      const mesh = new THREE.InstancedMesh(sg, smat, list.length);
+      list.forEach(([x, y, h], i) => { const r = Math.max(1.5, h * 0.62); mesh.setMatrixAt(i, m4.compose(v.set(x, 0.19, -y), q.identity(), sc.set(r, 1, r))); });
+      mesh.computeBoundingSphere(); mesh.renderOrder = 2;
+      mesh.userData.lod = 'trees'; mesh.userData.cx = mesh.boundingSphere.center.x; mesh.userData.cy = -mesh.boundingSphere.center.z; mesh.userData.r = mesh.boundingSphere.radius;
+      groups.trees.add(mesh);
+    }
   }
   map.triggerRepaint();
   return {
     replaced: [...replaced], counts, sources: LANDMARK_SOURCES, scene,
     setGreenery(on) { layer.greenery = on; map.triggerRepaint(); },
     // hide small clutter near the camera in street view so it does not block the view
+    // for checking a time of day: setSunAt('2026-12-02T03:00:00Z'), or null for now
+    setSunAt(t) { layer.sunAt = t; map.triggerRepaint(); },
     setStreetView(on) { layer.street = on; map.triggerRepaint(); },
     setRealistic(on) { layer.realistic = on; map.triggerRepaint(); },
     // night: moonlight instead of sunshine, windows lit
-    setNight(on) {
-      hemi.color.set(on ? 0x8fa6d6 : 0xffffff); hemi.groundColor.set(on ? 0x1a2028 : 0xb9ad96); hemi.intensity = on ? 0.55 : 2.1;
-      sun.color.set(on ? 0xa9bce6 : 0xfff4e0); sun.intensity = on ? 0.25 : 1.3;
-      fac.windows.visible = !on; litWin.visible = on;
+    setNight(on) { layer.night = on; this.applyLight(); fac.windows.visible = !on; litWin.visible = on; },
+    // rain: an overcast sky, flat grey light and hardly any sun
+    setRain(on) { layer.rain = on; this.applyLight(); },
+    applyLight() {
+      const n = !!layer.night, r = !!layer.rain;
+      const L = n ? (r ? [0x7f93b8, 0x161b22, 0.45, 0x9aaccc, 0.12] : [0x8fa6d6, 0x1a2028, 0.55, 0xa9bce6, 0.25])
+        : (r ? [0xc9d1d9, 0x7f857f, 1.55, 0xd6dce3, 0.3] : [0xffffff, 0xb9ad96, 2.1, 0xfff4e0, 1.3]);
+      hemi.color.set(L[0]); hemi.groundColor.set(L[1]); hemi.intensity = L[2]; sun.color.set(L[3]); sun.intensity = L[4];
       map.triggerRepaint();
     },
     lamps: P.filter((p) => p[0] === 'lamp').map((p) => [p[1], p[2]]),
+    benches: P.filter((p) => p[0] === 'bench').map((p) => [p[1], p[2], p[4]]),
     // colour the campus blocks: colourOf(building, index) -> '#rrggbb'
     setColours(colourOf) { blocks.userData.recolour(colourOf); map.triggerRepaint(); },
     highlight(b) {
