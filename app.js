@@ -778,7 +778,17 @@ async function load3D() {
     const pin = document.createElement('div'); pin.id = 'startPin'; pin.hidden = true;
     pin.innerHTML = '<span class="start-pin-lbl">You start here</span><svg viewBox="0 0 24 32" aria-hidden="true"><path d="M12 1C6 1 1.5 5.4 1.5 11c0 7.6 10.5 20 10.5 20s10.5-12.4 10.5-20C22.5 5.4 18 1 12 1Z"/><circle cx="12" cy="11" r="4"/></svg>';
     $('#map').appendChild(pin);
-    const syncPin = () => { pin.hidden = $('#exMenu').hidden || document.body.classList.contains('exploring'); };
+    // the menu also names the place by the pin (on a phone the open menu covers the pin itself)
+    const nearName = () => {
+      const c = map.getCenter(), kx = 111320 * Math.cos(D.origin.lat * Math.PI / 180), x = (c.lng - D.origin.lon) * kx, y = (c.lat - D.origin.lat) * 110574;
+      let best = null, bd = Infinity;
+      for (const l of D.landmarks) { const d = Math.hypot(l.c[0] - x, l.c[1] - y); if (d < Math.min(150, (l.span || 120) * 0.6) && d < bd) { bd = d; best = l.en; } }
+      if (!best) for (const b of D.buildings) { if (!b.u || !b.n) continue; const d = Math.hypot(b.c[0] - x, b.c[1] - y); if (d < 90 && d < bd) { bd = d; best = b.n; } }
+      return best;
+    };
+    const syncNote = () => { const n = nearName(); $('#exStartNote').textContent = n ? `Start near ${n} · drag the map to move` : 'Start at the pin · drag the map to move it'; };
+    map.on('moveend', () => { if (!$('#exMenu').hidden) syncNote(); });
+    const syncPin = () => { pin.hidden = $('#exMenu').hidden || document.body.classList.contains('exploring'); if (!$('#exMenu').hidden) syncNote(); };
     new MutationObserver(syncPin).observe($('#exMenu'), { attributes: true, attributeFilter: ['hidden'] });
     new MutationObserver(syncPin).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     ($('#modelCredits') || {}).innerHTML += ' People and vehicles: ' + Object.values(EXPLORE_MODELS).map((a) => `<a href="https://polyfork.dev/asset/${a.slug}" target="_blank" rel="noopener">${esc(a.name)}</a>`).join(' · ') + ' by Polyfork (CC BY 4.0).';
