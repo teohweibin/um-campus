@@ -50,6 +50,10 @@ It can also be published as-is with GitHub Pages, Netlify or Vercel.
 | `data/streets.json` | Crossings, signals, gates, car parks, drains, fences, covered walkways |
 | `models/models.json` | Optional custom 3D models that replace buildings (empty by default) |
 
+## Licence
+
+The website's code and design are © 2026 teohweibin, all rights reserved: please ask before copying, reusing or redeploying them. The map data in `data/` stays open under the ODbL 1.0, and third-party data, software and models keep their own licences (below). See [LICENSE](LICENSE) for the full terms.
+
 ## Data sources and licences
 
 | Source | Used for | Licence |

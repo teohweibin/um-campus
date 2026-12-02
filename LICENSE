@@ -1,0 +1,62 @@
+UM Campus — licence
+
+Copyright (c) 2026 teohweibin. All rights reserved.
+
+1. The website and its code
+
+The source code, styles, page layout, 3D scene construction, game logic and
+visual design in this repository (including, but not limited to, the .js,
+.css, .html and .svg files, and models/models.json) are the work of the
+copyright holder.
+
+No permission is granted to copy, modify, merge, publish, distribute,
+sublicense, sell, or deploy this code or any substantial part of it, in
+source or compiled form, without prior written permission from the copyright
+holder. Viewing the code, and forking it on GitHub as allowed by GitHub's
+Terms of Service, do not grant any further right to use it.
+
+Short quotations of the code for commentary, study or review are welcome
+with a link back to this repository.
+
+2. Map data (data/)
+
+The files in data/ (campus.json, streets.json, bus.json, shuttle.json,
+terrain.json and terrain.bin) are derived from the OpenStreetMap database and
+the other open datasets listed in README.md. They are NOT covered by
+section 1. Where they contain OpenStreetMap data they are available under the
+Open Database License (ODbL) 1.0:
+https://opendatacommons.org/licenses/odbl/1-0/
+
+  Map data © OpenStreetMap contributors, https://www.openstreetmap.org/copyright
+
+Other data in these files keeps the licence of its source:
+  - Building heights: Google Open Buildings 2.5D Temporal, CC BY 4.0
+  - Tree positions and heights: Meta & WRI High Resolution Canopy Height Maps, CC BY 4.0
+  - Building names: Overture Maps Foundation, CDLA-Permissive-2.0
+  - Bus routes and stops: Prasarana via data.gov.my, CC BY 4.0
+  - Terrain heights: AWS Terrain Tiles (see https://registry.opendata.aws/terrain-tiles/)
+  - UM shuttle routes and timetable: published by Universiti Malaya, Office of
+    the Chief Facility Officer (https://jpphb.um.edu.my/transport)
+
+3. Third-party software, services and models
+
+These are not part of this repository and are not covered by section 1. They
+are loaded from their own servers at run time and remain under their own
+licences:
+  - MapLibre GL JS (BSD-3-Clause) and three.js (MIT)
+  - Base map tiles from OpenFreeMap / OpenMapTiles
+  - 3D models from Polyfork (https://polyfork.dev), CC BY 4.0
+
+4. Not an official site
+
+UM Campus is an unofficial student project and is not affiliated with or
+endorsed by Universiti Malaya. "Universiti Malaya", "UM" and related names
+belong to their respective owners.
+
+THE SOFTWARE AND DATA ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE USE OF THIS WEBSITE, ITS
+CODE OR ITS DATA. Bus times, routes and directions are for guidance only.
+
+For permission to use the code, contact the copyright holder through
+https://github.com/teohweibin.
