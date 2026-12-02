@@ -4,8 +4,9 @@
 /* global maplibregl */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { elev, setFocus } from './terrain.js?v=4';
+import { elev, setFocus } from './terrain.js?v=5';
 import { shinyModel } from './pbr.js?v=3';
+import { promenade, PATH_WIDTH } from './lakeside.js?v=1';
 
 const CDN = 'https://polyfork.dev/cdn/';
 export const EXPLORE_MODELS = {
@@ -152,6 +153,49 @@ export async function setupExplore({ map, D, three, onStatus }) {
       }
   });
   const blocked = (x, y) => (grid.get(Math.floor(x / CELL) + ',' + Math.floor(y / CELL)) || []).some((b) => pip(x, y, b.f));
+  // lakes, and woods and forest: no one walks on water (bridges and paths over it are fine); cars and bikes stay
+  // out of the woods unless there is a road (or, for a bike, a path) through them
+  const agrid = new Map();
+  const addArea = (f, kind) => {
+    const xs = f.filter((_, i) => i % 2 === 0), ys = f.filter((_, i) => i % 2 === 1);
+    for (let gx = Math.floor(Math.min(...xs) / CELL); gx <= Math.floor(Math.max(...xs) / CELL); gx++)
+      for (let gy = Math.floor(Math.min(...ys) / CELL); gy <= Math.floor(Math.max(...ys) / CELL); gy++) {
+        const k = gx + ',' + gy; if (!agrid.has(k)) agrid.set(k, []); agrid.get(k).push({ f, kind });
+      }
+  };
+  for (const w of D.water) if (w.f && w.k === 'water') addArea(w.f, 'water');
+  for (const g of D.green) if (g.f && (g.k === 'wood' || g.k === 'forest' || g.k === 'nature_reserve')) addArea(g.f, 'wood');
+  // streets as segments in cells: [ax, ay, bx, by, half width, foot?]
+  const sgrid = new Map();
+  const addLine = (pts, hw, foot) => {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
+      for (let gx = Math.floor(Math.min(ax, bx) / CELL); gx <= Math.floor(Math.max(ax, bx) / CELL); gx++)
+        for (let gy = Math.floor(Math.min(ay, by) / CELL); gy <= Math.floor(Math.max(ay, by) / CELL); gy++) {
+          const k = gx + ',' + gy; if (!sgrid.has(k)) sgrid.set(k, []); sgrid.get(k).push([ax, ay, bx, by, hw, foot]);
+        }
+    }
+  };
+  const FOOTK = new Set(['footway', 'path', 'pedestrian', 'steps', 'corridor', 'track', 'cycleway']);
+  for (const r of [...D.roads, ...D.paths]) { const pts = []; for (let i = 0; i < r.p.length; i += 3) pts.push([r.p[i], r.p[i + 1]]); addLine(pts, (r.w || 2) / 2 + 1.2, FOOTK.has(r.k)); }
+  addLine(promenade(D).pts, PATH_WIDTH / 2 + 0.8, true);
+  const onStreet = (x, y, footOk) => (sgrid.get(Math.floor(x / CELL) + ',' + Math.floor(y / CELL)) || []).some(([ax, ay, bx, by, hw, foot]) => {
+    if (foot && !footOk) return false;
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2));
+    return Math.hypot(x - ax - t * dx, y - ay - t * dy) < hw;
+  });
+  // the kind of place (x, y) is off limits for this mode: 'water', 'wood' or null
+  const offLimits = (x, y, mode) => {
+    const here = agrid.get(Math.floor(x / CELL) + ',' + Math.floor(y / CELL)); if (!here) return null;
+    let kind = null;
+    for (const a of here) {
+      if (a.kind === 'wood' && mode === 'walk') continue;
+      if (kind === 'water' || !pip(x, y, a.f)) continue;
+      kind = a.kind;
+    }
+    if (kind && onStreet(x, y, mode !== 'drive')) return null;     // a road through the woods, a bridge over the water
+    return kind;
+  };
   const heightAt = (x, y) => { let h = 0; for (const b of grid.get(Math.floor(x / CELL) + ',' + Math.floor(y / CELL)) || []) if (b.h > h && pip(x, y, b.f)) h = b.h; return h; };
   const allRoads = [...D.roads, ...D.paths];
   function nearestStreet(x, y, kinds) {
@@ -557,7 +601,8 @@ export async function setupExplore({ map, D, three, onStatus }) {
   }
   function move(d, isCar) {
     const nx = st.x + Math.sin(st.h) * d, ny = st.y + Math.cos(st.h) * d;
-    const r = isCar ? 1.6 : 0.4, ahead = (x, y) => { const px = x + Math.sin(st.h) * r * Math.sign(d || 1), py = y + Math.cos(st.h) * r * Math.sign(d || 1); return blocked(px, py) || !!api.obstacle?.(px, py, isCar); };
+    const stuckIn = offLimits(st.x, st.y, st.mode);                 // already in the woods (started there): let them drive out of it, not into the lake
+    const r = isCar ? 1.6 : 0.4, ahead = (x, y) => { const px = x + Math.sin(st.h) * r * Math.sign(d || 1), py = y + Math.cos(st.h) * r * Math.sign(d || 1); return blocked(px, py) || ((k) => !!k && k !== stuckIn)(offLimits(px, py, st.mode)) || !!api.obstacle?.(px, py, isCar, st.x, st.y); };   // (a car you are already overlapping doesn't hold you)
     if (!ahead(nx, ny)) { st.x = nx; st.y = ny; }
     else if (!ahead(nx, st.y)) st.x = nx;
     else if (!ahead(st.x, ny)) st.y = ny;
@@ -925,6 +970,6 @@ export async function setupExplore({ map, D, three, onStatus }) {
 
   poll();
   if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
-  Object.assign(api, { bikePose: BIKE_POSE, enter, exit, followPlan, routes, vehicles, models: EXPLORE_MODELS, state: st, setHud, blocked, getCar: () => car, getAvatar: () => student });
+  Object.assign(api, { offLimits, bikePose: BIKE_POSE, enter, exit, followPlan, routes, vehicles, models: EXPLORE_MODELS, state: st, setHud, blocked, getCar: () => car, getAvatar: () => student });
   return api;
 }

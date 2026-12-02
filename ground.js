@@ -3,6 +3,7 @@
 // (asphalt, pavements, lines, kerbs); the shader multiplies the grain in, picking paving where the vertex
 // colour is the sandy pavement colour. Both are sampled by ground position, so nothing needs UVs.
 import * as THREE from 'three';
+import { camPosUniform } from './terrain.js?v=5';
 
 let s = 4271;
 const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
@@ -52,8 +53,18 @@ export function detailStreets(material) {
   material.onBeforeCompile = function (shader) {
     THREE.Material.prototype.onBeforeCompile.call(this, shader);    // terrain uniforms (terrain.js)
     shader.uniforms.tAsph = { value: tA }; shader.uniforms.tPave = { value: tP };
-    shader.vertexShader = 'varying vec2 vGround;\n' + shader.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\n\tvGround = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;');
+    // the map's own terrain can sit up to ~15 cm above the street surface, and its detail changes as the camera
+    // moves, so bits of it flickered through the roads. Each street vertex is drawn 40 cm nearer the camera along
+    // its line of sight: the picture doesn't move, but the streets win the depth test against the terrain.
+    shader.uniforms.uCamPos = camPosUniform;
+    shader.vertexShader = 'uniform vec3 uCamPos;\nvarying vec2 vGround;\n' + shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvGround = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;')
+      .replace('#include <project_vertex>', [
+        'vec4 wpS = terrLift( modelMatrix * vec4( transformed, 1.0 ) );',
+        'vec3 toCam = uCamPos - wpS.xyz; float dc = length( toCam );',
+        'wpS.xyz += toCam / max( dc, 1e-3 ) * min( 0.4, dc * 0.5 );',
+        'vec4 mvPosition = viewMatrix * wpS;',
+        'gl_Position = projectionMatrix * mvPosition;'].join('\n'));
     shader.fragmentShader = 'uniform sampler2D tAsph; uniform sampler2D tPave; varying vec2 vGround;\n' + shader.fragmentShader.replace('#include <color_fragment>', [
       '#include <color_fragment>',
       '{',

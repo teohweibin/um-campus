@@ -8,8 +8,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildLandmarks, LANDMARK_SOURCES } from './landmarks.js?v=15';
 import { styleFor } from './styles.js?v=12';
-import { elev, flattenOnGround, flattenArray, setCamPos } from './terrain.js?v=4';
+import { elev, flattenOnGround, flattenArray, setCamPos } from './terrain.js?v=5';
 import { heroTree, fillerTree, bushGeometry, treeMaterials } from './trees.js?v=6';
+import { lakeRing, PATH_OFFSET } from './lakeside.js?v=1';
 
 const CDN = 'https://polyfork.dev/cdn/';
 // asset key -> Polyfork slug, real-world target height range (m)
@@ -140,6 +141,24 @@ function placeAll(D, replaced) {
     if (decor && rnd() < 0.35) { // rainforest understorey
       const ox = x + (rnd() - 0.5) * 9, oy = y + (rnd() - 0.5) * 9;
       if (free(ox, oy, 0.5)) add(pick([['fernbush', 3], ['banana', 1], ['treefern', 1]]), ox, oy, 'shrubs');
+    }
+  }
+  // 1b. Tasik Varsiti: shade trees all round the lake, between the water and the promenade and just behind it,
+  // with the odd palm and a few bushes; gaps where a building, road or the I Love UM sign is in the way
+  const onPath = (x, y, pad) => rgrid.near(x, y).some(([ax, ay, bx, by, w]) => segDist(x, y, ax, ay, bx, by) < (w || 2) / 2 + pad);
+  for (const [off, step, kinds] of [[PATH_OFFSET - 3.4, 9, [['shade', 5], ['sculpt', 2], ['palm', 1]]], [PATH_OFFSET + 4.5, 7.5, [['shade', 4], ['lineside', 3], ['sculpt', 2]]]]) {
+    const ring = lakeRing(D, off); if (!ring) break;
+    const R = ring.pts;
+    for (let i = 0, carry = rnd() * step; i < R.length - 1; i++) {
+      const [ax, ay] = R[i], [bx, by] = R[i + 1], L = Math.hypot(bx - ax, by - ay);
+      for (let t = carry; t < L; t += step * (0.8 + rnd() * 0.45)) {
+        const x = ax + (bx - ax) * t / L + (rnd() - 0.5) * 1.6, y = ay + (by - ay) * t / L + (rnd() - 0.5) * 1.6;
+        carry = t + step - L;
+        if (inBuilding(x, y) || inWater(x, y) || onPath(x, y, 1.6) || Math.hypot(x - 968, y + 590) < 14) continue;
+        add(pick(kinds), x, y, 'trees');
+        if (off > PATH_OFFSET && rnd() < 0.3) { const ox = x + (rnd() - 0.5) * 4, oy = y + (rnd() - 0.5) * 4; if (free(ox, oy, 0.6)) add(pick([['roundbush', 2], ['leafy', 2], ['fernbush', 1]]), ox, oy, 'shrubs'); }
+      }
+      if (carry < 0) carry = 0;
     }
   }
   // 2. planting along campus buildings: shrubs, bougainvillea and flower beds a step out from the walls
@@ -559,6 +578,16 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
   lm.group.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
   fac.facade.receiveShadow = true;
 
+  // Depth: the map's own terrain is a coarser mesh than ours (and changes with distance and tilt), so on slopes
+  // it poked up through the roads in patches. The layer clears the map's depth and lays down this instead: our
+  // terrain (the same DEM the shaders lift everything onto), invisible, on a 2 km grid that follows the camera
+  // a node every 6 m, exactly on the DEM's nodes. Hills still hide what is behind them; roads never fight it.
+  const DEPTH_STEP = 6, DEPTH_N = 334;
+  const depthGround = new THREE.Mesh(new THREE.PlaneGeometry(DEPTH_STEP * DEPTH_N, DEPTH_STEP * DEPTH_N, DEPTH_N, DEPTH_N).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
+  depthGround.position.y = -0.03; depthGround.renderOrder = -100; depthGround.frustumCulled = false; depthGround.matrixAutoUpdate = true;
+  scene.add(depthGround);
+
   const camera = new THREE.Camera();
   let renderer;
   const layer = {
@@ -579,7 +608,9 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
       camera.projectionMatrix = new THREE.Matrix4().fromArray(matrix).multiply(_mm);
       _cp.set(0, 0, -1).applyMatrix4(_inv.copy(camera.projectionMatrix).invert()); setCamPos(_cp);   // the eye, for crowns that fade near it
       placeSun();
+      depthGround.position.x = Math.round(_cp.x / DEPTH_STEP) * DEPTH_STEP; depthGround.position.z = Math.round(_cp.z / DEPTH_STEP) * DEPTH_STEP;
       renderer.resetState();
+      renderer.clearDepth();                                        // drop the map's terrain depth (see depthGround)
       renderer.render(scene, camera);
     },
     greenery: true,

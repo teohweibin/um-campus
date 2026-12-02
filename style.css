@@ -649,3 +649,17 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline-color: var(
 :root[data-theme="dark"] a, :root[data-theme="dark"] .attr-pop a { color: var(--gold); }
 /* menu dots (landmarks, explore): navy on the light menus, gold on the dark ones */
 :root[data-theme="dark"] .menu li b { color: var(--gold); }
+
+/* the get-in / get-out prompt in 3D: a small glass pill above the explore panel; tapping it does what F does */
+.ex-prompt { position: fixed; left: 50%; bottom: 196px; z-index: 31; display: inline-flex; align-items: center; gap: 10px;
+  padding: 9px 16px 9px 10px; border-radius: 999px; color: var(--ink); cursor: pointer;
+  background: radial-gradient(130% 90% at 22% -10%, var(--glass-hi), transparent 60%), var(--glass-strong);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-edge); box-shadow: var(--glass-shadow);
+  font: 500 14px/1.2 var(--ui); letter-spacing: .02em; opacity: 0; transform: translate(-50%, 8px); transition: opacity .25s, transform .35s var(--spring); }
+.ex-prompt.on { opacity: 1; transform: translate(-50%, 0); }
+.ex-prompt kbd { display: inline-grid; place-items: center; min-width: 26px; height: 26px; border-radius: 8px; color: #fff;
+  background: radial-gradient(120% 90% at 30% -20%, rgba(255, 255, 255, .32), transparent 58%), var(--glass-teal); font: 600 13px/1 var(--ui); }
+.ex-prompt-note:empty { display: none; }
+.ex-prompt-note { color: var(--muted); font-size: 12.5px; }
+@media (pointer: coarse) { .ex-prompt kbd { display: none; } .ex-prompt { padding-left: 16px; bottom: 250px; } }
+@media (prefers-reduced-motion: reduce) { .ex-prompt { transition: none; } }

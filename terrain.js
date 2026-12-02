@@ -72,6 +72,7 @@ THREE.Material.prototype.onBeforeCompile = function (shader) {
 Object.defineProperty(THREE.Material.prototype, 'customProgramCacheKey', { value: function () { return this.userData.camFade ? 'camFade' : ''; }, writable: true });
 // the camera's position in scene space, set by the layer every frame
 export const setCamPos = (v) => U.uCamPos.value.copy(v);
+export const camPosUniform = U.uCamPos;                  // for shaders that need the camera (ground.js)
 // the player in explore mode (local x east, y north), or null: trees between the camera and the player fade too
 export const setFocus = (x, y) => { if (x == null) U.uFocus.value.z = 0; else U.uFocus.value.set(x, -y, 1); };
 

@@ -376,6 +376,19 @@ const flyArea = (c, span = 200) => { highlight(null); flyTo(c[0], c[1], span); }
 function legendList(key) {
   const um = D.buildings.filter((b) => b.u);
   const bItem = (b) => ({ label: (b.code ? b.code + ' · ' : '') + (b.n || 'Unnamed building'), sub: b.z != null ? zoneName(D.zones[b.z]) : '', go: () => { current = { b, fromList: true }; highlight(b); renderInfo(); fitBuilding(b); } });
+  // food: every place to eat (data/campus.json "food", from build_food.py), not only the buildings marked as food;
+  // one inside a campus building opens that building's card
+  if (key === 'food' && D.food?.length) {
+    const inPoly = (x, y, f) => { let c = false; for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) if ((f[i + 1] > y) !== (f[j + 1] > y) && x < ((f[j] - f[i]) * (y - f[i + 1])) / (f[j + 1] - f[i + 1] + 1e-12) + f[i]) c = !c; return c; };
+    const home = (p) => um.find((b) => Math.abs(b.c[0] - p.p[0]) < 150 && Math.abs(b.c[1] - p.p[1]) < 150 && inPoly(p.p[0], p.p[1], b.f));
+    const zoneOf = (p) => D.zones.find((z) => inPoly(p.p[0], p.p[1], z.f));
+    const items = D.food.map((p) => {
+      const b = home(p), z = zoneOf(p);
+      return { label: p.n, sub: [p.k, b?.n && b.n !== p.n ? b.n : z ? zoneName(z) : ''].filter(Boolean).join(' · '),
+        go: b ? () => { current = { b, fromList: true }; highlight(b); renderInfo(); fitBuilding(b); } : () => flyArea(p.p, 120) };
+    });
+    return { title: CATS.food.label, dot: CATS.food.color, kind: `${items.length} places to eat`, reset: true, items };
+  }
   if (CATS[key]) {
     const list = um.filter((b) => b.cat === key).sort((a, b2) => (!a.n) - (!b2.n) || (a.n || '').localeCompare(b2.n || ''));
     return { title: CATS[key].label, dot: CATS[key].color, kind: `${list.length} campus buildings`, reset: true, items: list.map(bItem) };
@@ -500,7 +513,7 @@ function buildUI() {
   um.forEach((b) => (counts[b.cat] = (counts[b.cat] || 0) + 1));
   const drawLegend = () => {
     $('#legendList').innerHTML = Object.entries(CATS).filter(([k]) => counts[k])
-      .map(([k, c]) => `<li data-k="${k}" class="${activeCats.has(k) ? '' : 'off'}"><i style="background:${c.color}"></i>${esc(c.label)}<b>${counts[k]}</b></li>`).join('')
+      .map(([k, c]) => `<li data-k="${k}" class="${activeCats.has(k) ? '' : 'off'}"><i style="background:${c.color}"></i>${esc(c.label)}<b>${k === 'food' && D.food?.length ? D.food.length : counts[k]}</b></li>`).join('')
       + `<li data-k="" class="${layers.neighbours ? '' : 'off'}" style="cursor:default"><i style="background:${NEIGHBOUR}"></i>Outside campus<b>${nbFeatures.length.toLocaleString('en')}</b></li>`;
   };
   drawLegend();
@@ -726,15 +739,16 @@ document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 let three = null, replacedIds = [];
 async function load3D() {
   try {
-    const { loadTerrain } = await import('./terrain.js?v=4');
+    const { loadTerrain } = await import('./terrain.js?v=5');
     ($('#statusTxt') || {}).textContent = 'Loading terrain';
     if (await loadTerrain()) {                                    // the map and the 3D layer stand on the same ground
       if (!map.getSource('terrain')) map.addSource('terrain', { ...style.sources.dem });
       map.setTerrain({ source: 'terrain', exaggeration: 1 });
     }
-    const { add3D, ASSETS } = await import('./scene3d.js?v=66');
+    const { add3D, ASSETS } = await import('./scene3d.js?v=69');
     ($('#statusTxt') || {}).textContent = 'Loading 3D greenery';
-    three = await add3D(map, D, { beforeId: 'zone-label', onProgress: (n, t) => (($('#statusTxt') || {}).textContent = `3D models ${n}/${t}`) });
+    three = await add3D(map, D, { beforeId: 'nb-3d',   // before the map's own 3D buildings, so they take our depth (scene3d.js depthGround)
+       onProgress: (n, t) => (($('#statusTxt') || {}).textContent = `3D models ${n}/${t}`) });
     replacedIds = three.replaced;
     window.__um.three = three;
     // the 3D layer now draws the campus blocks; MapLibre keeps them invisible, only for clicking
@@ -757,7 +771,7 @@ async function load3D() {
     }).join('');
     console.info('3D instances', JSON.stringify(three.counts));
     // explore mode + bus routes with live positions
-    const { setupExplore, EXPLORE_MODELS } = await import('./explore.js?v=80');
+    const { setupExplore, EXPLORE_MODELS } = await import('./explore.js?v=86');
     const ex = await setupExplore({ map, D, three });
     window.__um.explore = ex;
     // directions: A → B on foot, by car or by bus
@@ -765,7 +779,7 @@ async function load3D() {
     window.__um.directions = setupDirections({ map, D, explore: ex, places: directionPlaces(), onOpen: () => { $('#info').hidden = true; $('#legend').hidden = true; } });
     // the game world: 3D streets, furniture, parked cars, traffic and pedestrians
     try {
-      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=75');
+      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=78');
       window.__um.world = await setupWorld({ map, D, three, explore: ex, planner: window.__um.directions.planner, onStatus: (t) => (($('#statusTxt') || {}).textContent = t) });
       ($('#modelCredits') || {}).innerHTML += ' Streets: ' + Object.values(WORLD_MODELS).map((a) => `<a href="https://polyfork.dev/asset/${a.slug}" target="_blank" rel="noopener">${esc(a.name)}</a>`).join(' · ') + ' by Polyfork (CC BY 4.0).';
       console.info('world', JSON.stringify(window.__um.world.counts));

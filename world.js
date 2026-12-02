@@ -7,9 +7,10 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { TERR_GLSL } from './terrain.js?v=4';
+import { TERR_GLSL } from './terrain.js?v=5';
 import { addSurfaces, surfaceMaterial, setSurfacesNight, setSurfacesWet } from './pbr.js?v=3';
-import { detailStreets } from './ground.js?v=6';
+import { detailStreets } from './ground.js?v=7';
+import { promenade, PATH_WIDTH } from './lakeside.js?v=1';
 
 const CDN = 'https://polyfork.dev/cdn/';
 export const WORLD_MODELS = {
@@ -423,6 +424,18 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
       pm.frustumCulled = false; root.add(pm);
     }
   }
+  // the promenade round Tasik Varsiti (lakeside.js): paving all the way round, except where it would run over
+  // a road or into a building
+  {
+    const R = promenade(D).pts;
+    if (R.length > 2) {
+      const nrm = normals(R), hw = PATH_WIDTH / 2;
+      const skip = (i) => { const mx = (R[i][0] + R[i + 1][0]) / 2, my = (R[i][1] + R[i + 1][1]) / 2, n = nearestRoad(mx, my, 12, (r) => !FOOT.has(r.k));
+        return !!explore.blocked?.(mx, my) || (n && n.d < n.r.w / 2 + hw); };
+      band(R, nrm, -hw, hw, 0.1, COL.walk, skip);
+      wall(R, nrm, hw, 0.02, 0.1, () => COL.kerb, skip); wall(R, nrm, -hw, 0.02, 0.1, () => COL.kerb, skip);
+    }
+  }
   const streetMesh = S.mesh({ polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });   // wins over the map's terrain where the two differ a little
   streetMesh.receiveShadow = true;                                  // building and tree shadows fall on the streets
   detailStreets(streetMesh.material);                               // asphalt grain and pavement blocks (ground.js)
@@ -498,8 +511,9 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
   for (const [x, y] of streets.bollards) if (inZone(x, y)) put('bollard', x, y, 0);
   // ---------------------------------------------------------------- roadside: racks, vending machines, stalls, poles
   const inside = (x, y) => !!explore.blocked?.(x, y);
+  const racks = [];                                              // bike racks: walk up to one and press F for a bike
   for (const [x, y] of streets.bike_parking || []) if (inZone(x, y) && !inside(x, y)) {
-    const n = nearestRoad(x, y, 30); put('rack', x, y, n ? yawAlong(n.ux, n.uy) : 0);
+    const n = nearestRoad(x, y, 30); put('rack', x, y, n ? yawAlong(n.ux, n.uy) : 0); racks.push([x, y]);
   }
   for (const [x, y] of streets.vending || []) if (inZone(x, y) && !inside(x, y)) put('vending', x, y, rnd() * 6.28);
   let stalls = 0;
@@ -561,6 +575,22 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
   const addBlob = (obj, sx, sz, y = 0.1) => { const b = new THREE.Mesh(blobGeo, blobMat); b.scale.set(sx, 1, sz); b.position.y = y; b.renderOrder = 2; b.frustumCulled = false; obj.add(b); return b; };
 
   const parked = [];            // { x, y, h, k, hex, mesh, idx }
+  // bus and shuttle routes, as segments in 20 m cells: parked cars keep 5 m clear of them
+  const rgridBus = new Map();
+  for (const r of Object.values(explore.routes || {})) {
+    const P = r.path.p;
+    for (let i = 0; i < P.length - 1; i++) {
+      const [ax, ay] = P[i], [bx, by] = P[i + 1];
+      for (let gx = Math.floor(Math.min(ax, bx) / 20) - 1; gx <= Math.floor(Math.max(ax, bx) / 20) + 1; gx++)
+        for (let gy = Math.floor(Math.min(ay, by) / 20) - 1; gy <= Math.floor(Math.max(ay, by) / 20) + 1; gy++) {
+          const k = gx + ',' + gy; if (!rgridBus.has(k)) rgridBus.set(k, []); rgridBus.get(k).push([ax, ay, bx, by]);
+        }
+    }
+  }
+  const onBusRoute = (x, y) => (rgridBus.get(Math.floor(x / 20) + ',' + Math.floor(y / 20)) || []).some(([ax, ay, bx, by]) => {
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2));
+    return Math.hypot(x - ax - t * dx, y - ay - t * dy) < 5;
+  });
   const pgrid = new Map();
   const parkedChunks = [];
   for (const pk of streets.parking) {
@@ -583,7 +613,7 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
       const facing = rowSide % 2 ? 1 : -1; rowSide++;
       for (let a = best.u0 + sw / 2 + 0.3; a < best.u1 - sw / 2; a += sw) {
         const x = u[0] * a + v[0] * b, y = u[1] * a + v[1] * b;
-        if (!pip(x, y, f) || explore.blocked?.(x, y) || rnd() > (moto ? 0.55 : 0.72)) continue;
+        if (!pip(x, y, f) || explore.blocked?.(x, y) || onBusRoute(x, y) || rnd() > (moto ? 0.55 : 0.72)) continue;
         const k = moto ? 'moped' : pick(CAR_MIX), hex = k === 'taxi' ? '#ffffff' : pick(CAR_COLOURS);
         if (!statics[k]) continue;
         parked.push({ x, y, h: Math.atan2(v[0] * facing, v[1] * facing), k, hex });
@@ -892,30 +922,105 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
     return best;
   }
   let myCar = null; // the car the player took: { k, hex }
-  addEventListener('keydown', async (e) => {
-    if (e.key.toLowerCase() !== 'f' || e.target.closest?.('input') || !explore.state.mode) return;
+  // bikes the player got off: a bicycle stands where they left it, and F takes it again
+  const parkedBikes = [];
+  function leaveBike(x, y, h) {
+    if (!statics.bike) return;
+    const m = new THREE.Mesh(statics.bike.geo, lit); m.position.set(x, 0, -y); m.rotation.y = Math.PI - h; m.frustumCulled = false; root.add(m);
+    parkedBikes.push({ x, y, h, m });
+  }
+  // what F would do from here: { kind: 'car' | 'bike' | 'out', label, run }
+  function fAction() {
     const st = explore.state;
     if (st.mode === 'walk') {
-      const hit = nearestCar(st.x, st.y, 4.5);
-      if (!hit || hit.c.moto || hit.c.k === 'moped') { explore.setHud('No car close enough — walk up to a car and press F.'); return; }
-      const c = hit.c;
-      if (hit.npc) { root.remove(c.obj); cars.splice(cars.indexOf(c), 1); } else { c.gone = true; buildParked(); }
-      myCar = { k: c.k, hex: c.hex };
-      await explore.enter('drive', null, { at: { x: c.x, y: c.y, h: c.h, v: 0 }, colour: c.hex });
-      explore.setHud('You took the car. Press <b>F</b> to get out · <b>H</b> for controls.');
-    } else if (st.mode === 'drive' && Math.abs(st.v) < 3) {
+      const hit = nearestCar(st.x, st.y, 3.6);
+      const car = hit && !hit.c.moto && hit.c.k !== 'moped' ? hit : null;
+      let bike = null;
+      for (const b of parkedBikes) { const d = Math.hypot(b.x - st.x, b.y - st.y); if (d < 2.5 && (!bike || d < bike.d)) bike = { d, b }; }
+      for (const [x, y] of racks) { const d = Math.hypot(x - st.x, y - st.y); if (d < 3 && (!bike || d < bike.d)) bike = { d, rack: [x, y] }; }
+      if (car && (!bike || car.d <= bike.d)) return { kind: 'car', label: 'Get in the car', run: async () => {
+        const c = car.c;
+        if (car.npc) { root.remove(c.obj); cars.splice(cars.indexOf(c), 1); } else { c.gone = true; buildParked(); }
+        myCar = { k: c.k, hex: c.hex };
+        await explore.enter('drive', null, { at: { x: c.x, y: c.y, h: c.h, v: 0 }, colour: c.hex });
+        showPrompt({ label: 'Get out', note: 'Slow down, then press', hold: 4 });
+      } };
+      if (bike) return { kind: 'bike', label: bike.rack ? 'Take a bike' : 'Get on the bike', run: async () => {
+        let at = { x: st.x, y: st.y, h: st.h };
+        if (bike.b) { root.remove(bike.b.m); parkedBikes.splice(parkedBikes.indexOf(bike.b), 1); at = { x: bike.b.x, y: bike.b.y, h: bike.b.h }; }
+        await explore.enter('bike', null, { at: { ...at, v: 0 } });
+        showPrompt({ label: 'Get off', note: 'Slow down, then press', hold: 4 });
+      } };
+      return null;
+    }
+    if (st.mode === 'drive') return Math.abs(st.v) < 3 ? { kind: 'out', label: 'Get out', run: async () => {
       const c = { x: st.x, y: st.y, h: st.h, k: myCar?.k || 'hatch', hex: myCar?.hex || '#c9ccd0' };
       parked.push(c); buildParked();
       const side = 2.4, x = st.x + Math.cos(st.h) * side, y = st.y - Math.sin(st.h) * side; // driver's door is on the right
       await explore.enter('walk', null, { at: { x, y, h: st.h } });
-      explore.setHud('You parked the car. Walk up to any car and press <b>F</b> to drive it.');
+    } } : null;
+    if (st.mode === 'bike') return Math.abs(st.v) < 2 ? { kind: 'out', label: 'Get off', run: async () => {
+      const bx = st.x, by = st.y, bh = st.h;
+      const x = st.x + Math.cos(st.h) * 0.9, y = st.y - Math.sin(st.h) * 0.9;
+      await explore.enter('walk', null, { at: { x, y, h: st.h } });
+      leaveBike(bx, by, bh);
+    } } : null;
+    return null;
+  }
+  let fBusy = false;
+  async function pressF() {
+    if (fBusy || !explore.state.mode) return;
+    const a = fAction();
+    if (!a) {
+      const m = explore.state.mode;
+      if (m === 'walk') explore.setHud('Nothing to get into here — walk up to a car or a bike rack.');
+      else if (m === 'drive' || m === 'bike') explore.setHud('Slow down first, then press <b>F</b>.');
+      return;
     }
+    fBusy = true; try { await a.run(); } finally { fBusy = false; }
+  }
+  addEventListener('keydown', (e) => {
+    if (e.key.toLowerCase() !== 'f' || e.target.closest?.('input') || !explore.state.mode) return;
+    pressF();
   });
-  // the player can't drive or walk through cars
-  explore.obstacle = (x, y, isCar) => {
-    const r = isCar ? 2.0 : 1.0;
-    for (const c of cars) if (Math.hypot(c.x - x, c.y - y) < r) return true;
-    for (const c of pgrid.get(Math.floor(x / 20) + ',' + Math.floor(y / 20)) || []) if (!c.gone && Math.hypot(c.x - x, c.y - y) < r) return true;
+
+  // ---- the prompt card: "F  Get in the car" while standing by a car or a bike; a short "F  Get out" after
+  // getting in. Tapping it does the same as F (phones have no F key).
+  const prompt = document.createElement('button');
+  prompt.className = 'ex-prompt'; prompt.type = 'button'; prompt.hidden = true;
+  prompt.innerHTML = '<span class="ex-prompt-note"></span><kbd>F</kbd><span class="ex-prompt-lbl"></span>';
+  prompt.addEventListener('click', () => pressF());
+  document.body.append(prompt);
+  let promptHold = 0, promptKey = '';
+  function showPrompt({ label, note = '', hold = 0 }) {
+    const key = note + '|' + label;
+    if (key !== promptKey) { prompt.querySelector('.ex-prompt-lbl').textContent = label; prompt.querySelector('.ex-prompt-note').textContent = note; promptKey = key; }
+    prompt.hidden = false; requestAnimationFrame(() => prompt.classList.add('on'));
+    if (hold) promptHold = hold;
+  }
+  function hidePrompt() { if (prompt.hidden) return; prompt.classList.remove('on'); prompt.hidden = true; promptKey = ''; }
+  function stepPrompt(dt) {
+    const m = explore.state.mode;
+    if (!m || m === 'bus' || explore.state.auto) { promptHold = 0; hidePrompt(); return; }
+    if (promptHold > 0) { promptHold -= dt; return; }                      // the "how to get out" card, for a few seconds
+    const a = m === 'walk' ? fAction() : null;
+    if (a) showPrompt({ label: a.label }); else hidePrompt();
+  }
+
+  // (the old test was a 1 m circle round each car's centre, so the player could walk into its bonnet or boot)
+  const footprint = (k) => { const z = statics[k]?.size; return z ? [z.x / 2, z.z / 2] : [0.9, 2.1]; };
+  const hits = (c, x, y, pad) => {
+    const [hw, hl] = footprint(c.k), dx = x - c.x, dy = y - c.y, sh = Math.sin(c.h), ch = Math.cos(c.h);
+    return Math.abs(dx * sh + dy * ch) < hl + pad && Math.abs(dx * ch - dy * sh) < hw + pad;
+  };
+  // fx, fy: where the player is now; a car they already overlap (stepped out between two) doesn't block them
+  explore.obstacle = (x, y, isCar, fx = null, fy = null) => {
+    const pad = isCar ? 0.9 : explore.state.mode === 'bike' ? 0.45 : 0.35;
+    const blocks = (c) => hits(c, x, y, pad) && !(fx != null && hits(c, fx, fy, pad));
+    for (const c of cars) if (Math.abs(c.x - x) < 6 && Math.abs(c.y - y) < 6 && blocks(c)) return true;
+    for (let gx = -1; gx <= 1; gx++) for (let gy = -1; gy <= 1; gy++)
+      for (const c of pgrid.get((Math.floor(x / 20) + gx) + ',' + (Math.floor(y / 20) + gy)) || []) if (!c.gone && blocks(c)) return true;
+    for (const b of parkedBikes) if (Math.hypot(b.x - x, b.y - y) < 0.6 + pad) return true;
     return false;
   };
 
@@ -1376,7 +1481,7 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
     if (!simOn) return;
     clock += dt;
     for (const m of mixers) m.update(dt);
-    stepCars(dt); stepPeds(dt); stepGates(dt);
+    stepCars(dt); stepPeds(dt); stepGates(dt); stepPrompt(dt);
     if (poolTick++ % 30 === 0) {
       cull();
       const b = busy(), wantCars = Math.max(4, Math.round(MAX.cars * b)), wantPeds = Math.max(3, Math.round(MAX.peds * b));
