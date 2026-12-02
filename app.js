@@ -773,6 +773,7 @@ async function load3D() {
     // explore mode + bus routes with live positions
     const { setupExplore, EXPLORE_MODELS } = await import('./explore.js?v=86');
     const ex = await setupExplore({ map, D, three });
+    import('./minimap.js?v=2').then(({ setupMinimap }) => setupMinimap({ map, D, explore: ex })).catch((err) => console.warn('minimap', err));
     window.__um.explore = ex;
     // directions: A → B on foot, by car or by bus
     const { setupDirections } = await import('./directions.js?v=38');
