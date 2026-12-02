@@ -623,7 +623,7 @@ const NIGHT_PAINT = [
 ];
 const dayPaint = new Map();
 let dark = false;
-try { const saved = localStorage.getItem('um3d-theme'); dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; } catch { /* no storage */ }
+try { dark = localStorage.getItem('um3d-theme') === 'dark'; } catch { /* no storage */ }   // day by default; night only once chosen
 function applyTheme() {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   $('#themeBtn')?.setAttribute('aria-pressed', String(dark));
