@@ -813,9 +813,20 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
     return null;
   }
   const edgeOk = (e, footOnly) => (footOnly ? FOOT.has(e[3].k) || e[3].k === 'residential' || e[3].k === 'service' : !FOOT.has(e[3].k) && !e[3].k.startsWith('motorway'));
+  // no walking or driving through walls: an edge whose quarter, middle or three-quarter point is inside a
+  // building (footpaths mapped through a building, a road under one) is left out for NPCs
+  const wallCache = new Map();
+  const throughWall = (g, at, e) => {
+    const k = g === drive ? 'd' + at + ':' + e[0] : 'w' + at + ':' + e[0];
+    if (wallCache.has(k)) return wallCache.get(k);
+    const ax = g.x[at], ay = g.y[at], bx = g.x[e[0]], by = g.y[e[0]];
+    const hit = [0.25, 0.5, 0.75].some((t) => !!explore.blocked?.(ax + (bx - ax) * t, ay + (by - ay) * t));
+    wallCache.set(k, hit); return hit;
+  };
   function nextEdge(g, at, from, footOnly) {
-    const opts = g.adj[at].filter((e) => e[0] !== from && edgeOk(e, footOnly));
-    const list = opts.length ? opts : g.adj[at].filter((e) => edgeOk(e, footOnly));
+    const ok = (e) => edgeOk(e, footOnly) && !throughWall(g, at, e);
+    const opts = g.adj[at].filter((e) => e[0] !== from && ok(e));
+    const list = opts.length ? opts : g.adj[at].filter(ok);
     return list.length ? list[Math.floor(rnd() * list.length)] : null;
   }
   // ---- riders: an NPC sits on every moped and bicycle, posed from the bind (T) pose; cyclists pedal

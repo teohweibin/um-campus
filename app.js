@@ -782,8 +782,23 @@ async function load3D() {
     window.__um.directions = setupDirections({ map, D, explore: ex, places: directionPlaces(), onOpen: () => { $('#info').hidden = true; $('#legend').hidden = true; } });
     // the game world: 3D streets, furniture, parked cars, traffic and pedestrians
     try {
-      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=80');
+      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=81');
       window.__um.world = await setupWorld({ map, D, three, explore: ex, planner: window.__um.directions.planner, onStatus: (t) => (($('#statusTxt') || {}).textContent = t) });
+      // where the 3D streets are (campus data area and the bus-route strips: D.corridor.cover), the map's own flat
+      // roads are hidden, so the two don't show through each other in mismatched strips; elsewhere, and when zoomed
+      // out past the 3D streets, the map's roads stay
+      const cover = D.corridor?.cover;
+      if (cover) {
+        const ROADS = ['road', 'road-casing', 'road-pavement', 'road-marking'].filter((id) => map.getLayer(id));
+        const base = Object.fromEntries(ROADS.map((id) => [id, map.getFilter(id)]));
+        let hidden = null;
+        const sync = () => {
+          const on = map.getZoom() >= 14.3;                          // world.js draws its streets from this zoom
+          if (on === hidden) return; hidden = on;
+          for (const id of ROADS) map.setFilter(id, on ? ['all', base[id] || true, ['!', ['within', cover]]] : base[id]);
+        };
+        map.on('zoomend', sync); sync();
+      }
       ($('#modelCredits') || {}).innerHTML += ' Streets: ' + Object.values(WORLD_MODELS).map((a) => `<a href="https://polyfork.dev/asset/${a.slug}" target="_blank" rel="noopener">${esc(a.name)}</a>`).join(' · ') + ' by Polyfork (CC BY 4.0).';
       console.info('world', JSON.stringify(window.__um.world.counts));
       applyTheme();
@@ -825,10 +840,10 @@ try {
   // the strips the off-campus buses run through (build_corridor.py): their buildings, roads, parks and trees join
   // the campus lists, so the map, the 3D scene, the streets and the minimap all draw them like the rest
   try {
-    const C = await (await fetch('data/corridor.json?v=2')).json();
+    const C = await (await fetch('data/corridor.json?v=3')).json();
     for (const k of ['buildings', 'roads', 'paths', 'green', 'water', 'trees']) if (C[k]) D[k].push(...C[k]);
     if (C.types) for (const b of D.buildings) if (!b.u && C.types[b.id]) b.bt = C.types[b.id];   // OSM types of the neighbourhood, for their look
-    D.corridor = { routes: C.routes, radius: C.radius };
+    D.corridor = { routes: C.routes, radius: C.radius, cover: C.cover };
   } catch (err) { console.warn('corridor.json', err); }
   if (!map.isStyleLoaded()) await new Promise((r) => map.once('load', r));
   addCampus();
