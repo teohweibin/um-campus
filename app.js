@@ -745,7 +745,7 @@ async function load3D() {
       if (!map.getSource('terrain')) map.addSource('terrain', { ...style.sources.dem });
       map.setTerrain({ source: 'terrain', exaggeration: 1 });
     }
-    const { add3D, ASSETS } = await import('./scene3d.js?v=70');
+    const { add3D, ASSETS } = await import('./scene3d.js?v=71');
     ($('#statusTxt') || {}).textContent = 'Loading 3D greenery';
     three = await add3D(map, D, { beforeId: 'nb-3d',   // before the map's own 3D buildings, so they take our depth (scene3d.js depthGround)
        onProgress: (n, t) => (($('#statusTxt') || {}).textContent = `3D models ${n}/${t}`) });

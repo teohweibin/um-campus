@@ -561,9 +561,9 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
   // night: the same windows, about 60% of them lit warm yellow (unlit material, so they glow)
   const litWin = (() => {
     const g = fac.windows.geometry.clone(), c = g.attributes.color.clone(), col = new THREE.Color();
-    const warm = ['#ffd98a', '#ffe7b0', '#ffcf6e', '#fff1cf'];
+    const warm = ['#ffe199', '#ffedbd', '#ffd57a', '#fff4d6'];
     for (let v = 0; v < c.count; v += 6) {
-      const on = Math.random() < 0.6;
+      const on = Math.random() < 0.68;
       col.set(on ? warm[Math.floor(Math.random() * warm.length)] : '#18212a').convertSRGBToLinear();
       for (let k = 0; k < 6 && v + k < c.count; k++) c.setXYZ(v + k, col.r, col.g, col.b);
     }
@@ -573,6 +573,38 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     return m;
   })();
   groups.windows.add(litWin);
+  // ...and a soft glow round every lit window: a larger pane in the same plane, a radial fade, added on top,
+  // so the light spills a little onto the wall around the frame
+  const winGlow = (() => {
+    const src = litWin.geometry, P = src.attributes.position, C = src.attributes.color;
+    const pos = [], col = [], uv = [], a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3(), cen = new THREE.Vector3(), u = new THREE.Vector3(), w = new THREE.Vector3();
+    for (let v = 0; v + 5 < P.count; v += 6) {
+      if (C.getX(v) + C.getY(v) < 0.4) continue;                     // a dark (unlit) window
+      // the quad's corners are v, v+1, v+2 and v+5 (two triangles: 0 1 2, 0 2 5)
+      a.fromBufferAttribute(P, v); b.fromBufferAttribute(P, v + 1); d.fromBufferAttribute(P, v + 5);
+      u.subVectors(b, a).multiplyScalar(0.5); w.subVectors(d, a).multiplyScalar(0.5);   // half width, half height
+      cen.copy(a).add(u).add(w);
+      u.multiplyScalar(2.1); w.multiplyScalar(2.6);
+      const q = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
+      for (const [i, j] of q) {
+        pos.push(cen.x + u.x * i + w.x * j, cen.y + u.y * i + w.y * j, cen.z + u.z * i + w.z * j);
+        col.push(C.getX(v), C.getY(v), C.getZ(v)); uv.push((i + 1) / 2, (j + 1) / 2);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64; const x = cv.getContext('2d');
+    const gr = x.createRadialGradient(32, 32, 4, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), vertexColors: true, transparent: true, opacity: 0.5,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    m.visible = false; m.frustumCulled = false; m.renderOrder = 3;
+    return m;
+  })();
+  groups.windows.add(winGlow);
   groups.facade = new THREE.Group(); groups.facade.add(fac.facade); scene.add(groups.facade);
   blocks.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
   lm.group.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
@@ -736,7 +768,7 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     setStreetView(on) { layer.street = on; map.triggerRepaint(); },
     setRealistic(on) { layer.realistic = on; map.triggerRepaint(); },
     // night: moonlight instead of sunshine, windows lit
-    setNight(on) { layer.night = on; this.applyLight(); fac.windows.visible = !on; fac.glass.visible = !on; litWin.visible = on; },
+    setNight(on) { layer.night = on; this.applyLight(); fac.windows.visible = !on; fac.glass.visible = !on; litWin.visible = on; winGlow.visible = on; },
     // rain: an overcast sky, flat grey light and hardly any sun
     setRain(on) { layer.rain = on; this.applyLight(); },
     applyLight() {
