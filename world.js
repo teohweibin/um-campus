@@ -7,9 +7,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { TERR_GLSL } from './terrain.js?v=6';
-import { addSurfaces, surfaceMaterial, setSurfacesNight, setSurfacesWet } from './pbr.js?v=3';
-import { detailStreets } from './ground.js?v=8';
+import { TERR_GLSL } from './terrain.js?v=7';
+import { addSurfaces, surfaceMaterial, setSurfacesNight, setSurfacesWet } from './pbr.js?v=5';
+import { detailStreets } from './ground.js?v=9';
 import { promenade, PATH_WIDTH } from './lakeside.js?v=1';
 
 const CDN = 'https://polyfork.dev/cdn/';
@@ -474,7 +474,7 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
     try {
       if (WORLD_MODELS[k].person) {
         const g = await loader.loadAsync(CDN + WORLD_MODELS[k].slug + '.glb');
-        g.scene.traverse((o) => { if (o.isMesh) { const m = o.material; o.material = new THREE.MeshLambertMaterial({ color: m.color, map: m.map, vertexColors: m.vertexColors }); o.frustumCulled = false; } });
+        g.scene.traverse((o) => { if (o.isMesh) { const m = o.material; o.material = new THREE.MeshLambertMaterial({ color: m.color, map: m.map, vertexColors: m.vertexColors }); o.material.userData.rigid = true; o.frustumCulled = false; } });
         people[k] = g;
       } else statics[k] = await loadStatic(loader, WORLD_MODELS[k].slug);
     } catch (err) { console.warn('world model', k, err); }

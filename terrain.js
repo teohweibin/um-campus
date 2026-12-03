@@ -55,8 +55,33 @@ THREE.ShaderLib.sprite.vertexShader = THREE.ShaderLib.sprite.vertexShader.replac
 // every material gets the terrain uniforms (no material in this project sets its own onBeforeCompile).
 // Materials marked userData.camFade (tree crowns) dissolve within a few metres of the camera, so the chase
 // camera never sits inside a crown on the slopes.
+// Materials marked userData.rigid (vehicles, people, street furniture) are not bent vertex by vertex over the
+// ground: each object is lifted by the ground under its own origin and tilted to the slope there (a plane
+// fitted over 8 m), so a 12 m bus crossing the top of a rise stays straight instead of folding with the hill.
+const RIGID_GLSL = `
+vec3 rigidOrigin() {
+#ifdef USE_INSTANCING
+  return ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+#else
+  return ( modelMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz;
+#endif
+}
+vec4 terrLiftRigid( vec4 wp ) {
+  vec3 o = rigidOrigin();
+  float h0 = terrH( o.xz );
+  float gx = ( terrH( o.xz + vec2( 4.0, 0.0 ) ) - terrH( o.xz - vec2( 4.0, 0.0 ) ) ) / 8.0;
+  float gz = ( terrH( o.xz + vec2( 0.0, 4.0 ) ) - terrH( o.xz - vec2( 0.0, 4.0 ) ) ) / 8.0;
+  wp.y += h0 + gx * ( wp.x - o.x ) + gz * ( wp.z - o.z );
+  return wp;
+}`;
 THREE.Material.prototype.onBeforeCompile = function (shader) {
   shader.uniforms.tTerr = U.tTerr; shader.uniforms.uTerr = U.uTerr;
+  if (this.userData.rigid && shader.vertexShader.includes('#include <project_vertex>')) {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\n' + RIGID_GLSL)
+      .replace('#include <project_vertex>', THREE.ShaderChunk.project_vertex.replace('terrLift(', 'terrLiftRigid('))
+      .replace('#include <worldpos_vertex>', THREE.ShaderChunk.worldpos_vertex.replace('terrLift(', 'terrLiftRigid('));
+  }
   if (!this.userData.camFade || !shader.vertexShader.includes('#include <project_vertex>')) return;
   shader.uniforms.uCamPos = U.uCamPos; shader.uniforms.uFocus = U.uFocus;
   shader.vertexShader = 'uniform vec3 uCamPos; uniform vec3 uFocus;\nvarying float vCamD;\n' + shader.vertexShader.replace('#include <project_vertex>', [
@@ -70,7 +95,7 @@ THREE.Material.prototype.onBeforeCompile = function (shader) {
     '#endif'].join('\n'));
   shader.fragmentShader = 'varying float vCamD;\n' + shader.fragmentShader.replace('void main() {', 'void main() {\n\tif ( vCamD < 9.0 && ( vCamD < 6.5 || mod( floor( gl_FragCoord.x ) + floor( gl_FragCoord.y ), 2.0 ) < 1.0 ) ) discard;');
 };
-Object.defineProperty(THREE.Material.prototype, 'customProgramCacheKey', { value: function () { return this.userData.camFade ? 'camFade' : ''; }, writable: true });
+Object.defineProperty(THREE.Material.prototype, 'customProgramCacheKey', { value: function () { return (this.userData.camFade ? 'camFade' : '') + (this.userData.rigid ? 'rigid' : ''); }, writable: true });
 // the camera's position in scene space, set by the layer every frame
 export const setCamPos = (v) => U.uCamPos.value.copy(v);
 export const camPosUniform = U.uCamPos;                  // for shaders that need the camera (ground.js)

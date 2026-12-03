@@ -739,13 +739,13 @@ document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 let three = null, replacedIds = [];
 async function load3D() {
   try {
-    const { loadTerrain } = await import('./terrain.js?v=6');
+    const { loadTerrain } = await import('./terrain.js?v=7');
     ($('#statusTxt') || {}).textContent = 'Loading terrain';
     if (await loadTerrain()) {                                    // the map and the 3D layer stand on the same ground
       if (!map.getSource('terrain')) map.addSource('terrain', { ...style.sources.dem });
       map.setTerrain({ source: 'terrain', exaggeration: 1 });
     }
-    const { add3D, ASSETS } = await import('./scene3d.js?v=77');
+    const { add3D, ASSETS } = await import('./scene3d.js?v=79');
     ($('#statusTxt') || {}).textContent = 'Loading 3D greenery';
     three = await add3D(map, D, { beforeId: 'nb-3d',   // before the map's own 3D buildings, so they take our depth (scene3d.js depthGround)
        onProgress: (n, t) => (($('#statusTxt') || {}).textContent = `3D models ${n}/${t}`) });
@@ -773,7 +773,7 @@ async function load3D() {
     }).join('');
     console.info('3D instances', JSON.stringify(three.counts));
     // explore mode + bus routes with live positions
-    const { setupExplore, EXPLORE_MODELS } = await import('./explore.js?v=90');
+    const { setupExplore, EXPLORE_MODELS } = await import('./explore.js?v=97');
     const ex = await setupExplore({ map, D, three });
     import('./minimap.js?v=2').then(({ setupMinimap }) => setupMinimap({ map, D, explore: ex })).catch((err) => console.warn('minimap', err));
     window.__um.explore = ex;
@@ -782,7 +782,7 @@ async function load3D() {
     window.__um.directions = setupDirections({ map, D, explore: ex, places: directionPlaces(), onOpen: () => { $('#info').hidden = true; $('#legend').hidden = true; } });
     // the game world: 3D streets, furniture, parked cars, traffic and pedestrians
     try {
-      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=81');
+      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=83');
       window.__um.world = await setupWorld({ map, D, three, explore: ex, planner: window.__um.directions.planner, onStatus: (t) => (($('#statusTxt') || {}).textContent = t) });
       // where the 3D streets are (campus data area and the bus-route strips: D.corridor.cover), the map's own flat
       // roads are hidden, so the two don't show through each other in mismatched strips; elsewhere, and when zoomed

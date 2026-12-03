@@ -8,9 +8,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildLandmarks, LANDMARK_SOURCES } from './landmarks.js?v=15';
 import { styleFor, neighbourStyle } from './styles.js?v=13';
-import { elev, flattenOnGround, flattenArray, setCamPos, terrainGrid } from './terrain.js?v=6';
+import { elev, flattenOnGround, flattenArray, setCamPos, terrainGrid } from './terrain.js?v=7';
 import { heroTree, fillerTree, bushGeometry, farTree, treeMaterials } from './trees.js?v=7';
 import { lakeRing, PATH_OFFSET } from './lakeside.js?v=1';
+import { skyReflect } from './pbr.js?v=5';
 
 const CDN = 'https://polyfork.dev/cdn/';
 // asset key -> Polyfork slug, real-world target height range (m)
@@ -635,6 +636,9 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
   depthGround.position.y = -0.03; depthGround.renderOrder = -100; depthGround.frustumCulled = false; depthGround.matrixAutoUpdate = true;
   scene.add(depthGround);
 
+  const dtcGlow = [];
+  const setDtcNight = (on) => { for (const m of dtcGlow) { m.emissive.set(on ? 0xffc979 : 0x000000); m.emissiveIntensity = on ? (m.name === 'glass' ? 0.9 : 0.55) : 1; } };
+
   const camera = new THREE.Camera();
   let renderer;
   const layer = {
@@ -671,6 +675,28 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     greenery: true,
   };
   map.addLayer(layer, beforeId);
+
+  // Dewan Tunku Canselor modelled in Blender (build_landmark.py, models/dtc.glb): it takes the place of the
+  // coded one once it has loaded, levelled onto the ground the same way. Its glass reflects the sky by day and
+  // glows warm at night, like the windows of the other buildings.
+  const dtcCoded = lm.models.dtc?.group, dtcB = D.buildings.find((x) => x.id === 'way/278144675');
+  if (dtcCoded && dtcB) {
+    new GLTFLoader().loadAsync('models/dtc.glb?v=1').then((gltf) => {
+      const wrap = new THREE.Group(), model = gltf.scene;
+      model.position.set(dtcB.c[0], 0, -dtcB.c[1]); wrap.add(model);
+      model.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = o.receiveShadow = true;
+        const m = o.material;
+        if (!m.map) skyReflect(m);
+        if (/glass|slit|skylight/.test(m.name)) dtcGlow.push(m);
+      });
+      levelLandmarks(wrap);
+      dtcCoded.visible = false; scene.add(wrap);
+      setDtcNight(!!layer.night);
+      map.triggerRepaint();
+    }).catch((err) => console.warn('models/dtc.glb', err));
+  }
 
   // your own models (Blender, photo scans): models/models.json lists them; each replaces an OSM building
   try {
@@ -802,7 +828,7 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     setStreetView(on) { layer.street = on; map.triggerRepaint(); },
     setRealistic(on) { layer.realistic = on; map.triggerRepaint(); },
     // night: moonlight instead of sunshine, windows lit
-    setNight(on) { layer.night = on; this.applyLight(); for (const t of sets) { t.fac.windows.visible = !on; t.fac.glass.visible = !on; t.litWin.visible = on; t.winGlow.visible = on; } },
+    setNight(on) { layer.night = on; this.applyLight(); setDtcNight(on); for (const t of sets) { t.fac.windows.visible = !on; t.fac.glass.visible = !on; t.litWin.visible = on; t.winGlow.visible = on; } },
     setNeighbours(on) { layer.neighbours = on; map.triggerRepaint(); },
     // rain: an overcast sky, flat grey light and hardly any sun
     setRain(on) { layer.rain = on; this.applyLight(); },

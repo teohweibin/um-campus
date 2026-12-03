@@ -4,8 +4,8 @@
 /* global maplibregl */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { elev, setFocus } from './terrain.js?v=6';
-import { shinyModel } from './pbr.js?v=3';
+import { elev, setFocus } from './terrain.js?v=7';
+import { shinyModel } from './pbr.js?v=5';
 import { promenade, PATH_WIDTH } from './lakeside.js?v=1';
 
 const CDN = 'https://polyfork.dev/cdn/';
@@ -141,7 +141,7 @@ export async function setupExplore({ map, D, three, onStatus }) {
   const loader = new GLTFLoader();
   const models = {};
   // flat-shaded like the rest of the map; never culled (these objects move every frame)
-  const flatten = (g) => { g.scene.traverse((o) => { if (!o.isMesh) return; const m = o.material; o.material = new THREE.MeshLambertMaterial({ color: m.color, map: m.map, vertexColors: m.vertexColors }); o.frustumCulled = false; }); return g; };
+  const flatten = (g) => { g.scene.traverse((o) => { if (!o.isMesh) return; const m = o.material; o.material = new THREE.MeshLambertMaterial({ color: m.color, map: m.map, vertexColors: m.vertexColors }); o.material.userData.rigid = true; o.frustumCulled = false; }); return g; };
   // the player's car, bus and bike get paint, glass, rubber and metal (pbr.js); the student keeps plain colours
   const getModel = async (k) => (models[k] ||= loader.loadAsync(CDN + EXPLORE_MODELS[k].slug + '.glb').then((g) => (k === 'student' ? flatten(g) : (shinyModel(g.scene), g))));
 
@@ -589,6 +589,42 @@ export async function setupExplore({ map, D, three, onStatus }) {
       }
       st.slopeP = st.slopeP == null ? pitch - need : st.slopeP + ((pitch - need) - st.slopeP) * Math.min(1, dt * ((pitch - need) > st.slopeP ? 8 : 2));
       pitch -= Math.max(0, st.slopeP);
+    }
+    // camera arm: the whole line from the player to the camera (and a little either side of it, where the near
+    // edge of the view sweeps) must be clear of buildings. If any of it is inside one, the camera comes in towards
+    // the player at once, so turning the view never puts it inside a wall; it eases back out once the way is clear.
+    if (V.id !== 'top') {
+      const distAt2 = (z) => 0.5 * H0 / Math.tan(fov0) * 40075016.686 * Math.cos(lat0 * Math.PI / 180) / (512 * Math.pow(2, z));
+      const d0 = distAt2(zoom), gc = elev(st.camX, st.camY) + 1.2;
+      const sx = Math.sin(look), sy = Math.cos(look), px = sy, py = -sx;   // back along the view, and across it
+      const clear = (dd, pDeg = pitch) => {
+        const r = pDeg * Math.PI / 180;
+        for (let f = 0.12; f <= 1.001; f += 0.08) {
+          const bx = st.camX - sx * dd * Math.sin(r) * f, by = st.camY - sy * dd * Math.sin(r) * f, z = gc + dd * Math.cos(r) * f;
+          for (const o of [0, 1.1, -1.1]) {
+            const x = bx + px * o, y = by + py * o, hb = heightAt(x, y);
+            if (hb > 0 && elev(x, y) + hb + 0.6 > z) return false;
+          }
+        }
+        return true;
+      };
+      let k = 1;
+      if (!clear(d0)) { let lo = 0.08, hi = 1; for (let it = 0; it < 7; it++) { const mid = (lo + hi) / 2; if (clear(d0 * mid)) lo = mid; else hi = mid; } k = lo; }
+      const want = Math.log2(1 / k);                                  // zoom levels to come in by
+      st.arm = st.arm || 0;
+      st.arm = want > st.arm ? want : st.arm + (want - st.arm) * Math.min(1, dt * 2);
+      zoom += st.arm;
+      // in so close that the zoom limit (ZMAX) stops it: tilt up over the wall instead
+      if (zoom > ZMAX && !clear(distAt2(ZMAX))) {
+        const dz = distAt2(ZMAX);
+        // the eye itself, and a step round it, outside every building (even if lower than the roof next to it)
+        const eyeOut = (pDeg) => { const b = dz * Math.sin(pDeg * Math.PI / 180), ex = st.camX - sx * b, ey = st.camY - sy * b;
+          return [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4]].every(([u, w]) => !heightAt(ex + px * u + sx * w, ey + py * u + sy * w)); };
+        let p2 = null;
+        for (let p = pitch - 4; p >= 12; p -= 4) if (clear(dz, p)) { p2 = p; break; }
+        if (p2 == null) for (let p = pitch - 4; p >= 4; p -= 4) if (eyeOut(p)) { p2 = p; break; }
+        pitch = p2 ?? 3;                                               // last resort: straight above the player
+      }
     }
     // the character sits low in the frame (as in a chase camera) so the street ahead fills the view
     // the camera aims at the player's own feet, placed about 60 % down the screen, clear of the controls below

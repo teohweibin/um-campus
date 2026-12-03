@@ -49,7 +49,7 @@ export function addSurfaces(geo, paint = null, heights = null) {
 const mats = [];
 export function surfaceMaterial(opts = {}) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, envMap: DAY, envMapIntensity: 0.9, roughness: 1, metalness: 1, ...opts });
-  m.userData.surfaces = true;
+  m.userData.surfaces = true; m.userData.rigid = true;          // lifted onto the slope as one piece (terrain.js)
   m.onBeforeCompile = function (shader) {
     THREE.Material.prototype.onBeforeCompile.call(this, shader);          // terrain uniforms (terrain.js)
     shader.vertexShader = 'attribute vec2 pbr;\nvarying vec2 vPbr;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvPbr = pbr;');
@@ -65,8 +65,11 @@ export function surfaceMaterial(opts = {}) {
 }
 // night: the sky goes dark, so reflections almost vanish (headlights and street lamps do the work)
 export function setSurfacesNight(on) {
-  for (const m of mats) { m.envMap = on ? NIGHT : DAY; m.envMapIntensity = on ? 0.25 : 0.9; m.needsUpdate = true; }
+  for (const m of [...mats, ...refl]) { m.envMap = on ? NIGHT : DAY; m.envMapIntensity = on ? 0.25 : 0.9; m.needsUpdate = true; }
 }
+// a loaded model's own glass and metal (the Blender landmarks): the same sky in them, darker at night
+const refl = [];
+export function skyReflect(m) { m.envMap = DAY; m.envMapIntensity = 0.9; refl.push(m); return m; }
 // rain: wet things shine a little more
 export function setSurfacesWet(on) {
   for (const m of mats) { m.roughness = on ? 0.7 : 1; m.envMapIntensity = (m.envMap === NIGHT ? 0.25 : 0.9) * (on ? 1.25 : 1); }
