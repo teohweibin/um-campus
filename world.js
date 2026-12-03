@@ -7,9 +7,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { TERR_GLSL } from './terrain.js?v=5';
+import { TERR_GLSL } from './terrain.js?v=6';
 import { addSurfaces, surfaceMaterial, setSurfacesNight, setSurfacesWet } from './pbr.js?v=3';
-import { detailStreets } from './ground.js?v=7';
+import { detailStreets } from './ground.js?v=8';
 import { promenade, PATH_WIDTH } from './lakeside.js?v=1';
 
 const CDN = 'https://polyfork.dev/cdn/';

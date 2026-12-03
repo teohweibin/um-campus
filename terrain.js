@@ -17,10 +17,11 @@ export function elev(x, y) {
   return (H[k] * (1 - fu) + H[k + 1] * fu) * (1 - fv) + (H[k + N] * (1 - fu) + H[k + N + 1] * fu) * fv;
 }
 export const terrainOn = () => U.uTerr.value.w > 0;
+export const terrainGrid = () => ({ half: HALF, step: STEP });   // the DEM's node spacing (terrain.json)
 
 export async function loadTerrain() {
   try {
-    const [meta, buf] = await Promise.all([fetch('data/terrain.json').then((r) => r.json()), fetch('data/terrain.bin').then((r) => r.arrayBuffer())]);
+    const [meta, buf] = await Promise.all([fetch('data/terrain.json?v=2').then((r) => r.json()), fetch('data/terrain.bin?v=2').then((r) => r.arrayBuffer())]);
     const q = new Uint16Array(buf); N = meta.n; HALF = meta.half; STEP = meta.step;
     H = new Float32Array(q.length); for (let i = 0; i < q.length; i++) H[i] = q[i] / 100 - 50;
     const tex = new THREE.DataTexture(H, N, N, THREE.RedFormat, THREE.FloatType);

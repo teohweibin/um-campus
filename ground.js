@@ -3,7 +3,7 @@
 // (asphalt, pavements, lines, kerbs); the shader multiplies the grain in, picking paving where the vertex
 // colour is the sandy pavement colour. Both are sampled by ground position, so nothing needs UVs.
 import * as THREE from 'three';
-import { camPosUniform } from './terrain.js?v=5';
+import { camPosUniform } from './terrain.js?v=6';
 
 let s = 4271;
 const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);

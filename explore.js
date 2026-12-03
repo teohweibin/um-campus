@@ -4,7 +4,7 @@
 /* global maplibregl */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { elev, setFocus } from './terrain.js?v=5';
+import { elev, setFocus } from './terrain.js?v=6';
 import { shinyModel } from './pbr.js?v=3';
 import { promenade, PATH_WIDTH } from './lakeside.js?v=1';
 
@@ -82,9 +82,11 @@ class Path { // polyline with arc length, in campus metres
     return { x: a[0] + (b[0] - a[0]) * t, y: a[1] + (b[1] - a[1]) * t, h: Math.atan2(b[0] - a[0], b[1] - a[1]) };
   }
   // nearest arc length to (x, y); with a heading, prefer segments running the same way (loops pass some roads twice)
-  project(x, y, heading = null, near = null) {
+  // from: only the path from this arc length on (a route's stops come in order, even where it passes one twice)
+  project(x, y, heading = null, near = null, from = null) {
     let best = null;
     for (let i = 0; i < this.p.length - 1; i++) {
+      if (from != null && this.s[i + 1] < from) continue;
       const a = this.p[i], b = this.p[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1;
       const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L2));
       let d = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
@@ -222,7 +224,7 @@ export async function setupExplore({ map, D, three, onStatus }) {
   const bus = await (await fetch('data/bus.json', { cache: 'no-cache' })).json();
   // UM shuttle buses (timetable only, no live positions): data/shuttle.json from build_shuttle_data.py
   let shuttle = { routes: [] };
-  try { shuttle = await (await fetch('data/shuttle.json', { cache: 'no-cache' })).json(); } catch (err) { console.warn('shuttle.json', err); }
+  try { shuttle = await (await fetch('data/shuttle.json?v=2', { cache: 'no-cache' })).json(); } catch (err) { console.warn('shuttle.json', err); }
   const allRoutes = [...bus.routes, ...shuttle.routes];
   const routes = {};
   for (const r of allRoutes) {
@@ -231,7 +233,7 @@ export async function setupExplore({ map, D, three, onStatus }) {
     const path = new Path(pts, Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]) < 150);
     let last = 0;
     const stops = v.stops.map((s, i) => {
-      const [x, y] = fromLL(s.lon, s.lat), pr = path.project(x, y, null, last);
+      const [x, y] = fromLL(s.lon, s.lat), pr = path.project(x, y, null, last, i ? last : null);
       const at = i === 0 && path.loop && pr.s > path.L - 60 ? 0 : pr.s;      // a loop's first stop is at its start, not its end
       last = at; return { ...s, x, y, s: at };
     });
@@ -617,18 +619,23 @@ export async function setupExplore({ map, D, three, onStatus }) {
     const obj = (await busTemplate).clone(true);
     obj.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.frustumCulled = false; } });
     tint(obj, r.color); scene.add(obj);
-    sim = { route: rk, obj, s: r.stops[0].s, v: 0, dwell: 6, plate: 'simulated' };
+    // one trip, start to finish: from the first stop round to the end of the route, then it stays there
+    sim = { route: rk, obj, s: r.stops[0].s, end: r.stops[0].s + r.path.L - 1, v: 0, dwell: 6, plate: 'simulated', done: false };
   }
   function stepSim(dt) {
     const r = routes[sim.route];
     const next = nextStop(r, sim.s);
     let gap = next.s - sim.s; if (gap < 0) gap += r.path.L;
-    if (sim.dwell > 0) { sim.dwell -= dt; sim.v = 0; }
+    const toEnd = sim.end - sim.s;
+    if (sim.done) sim.v = 0;
+    else if (sim.dwell > 0) { sim.dwell -= dt; sim.v = 0; }
     else {
-      const target = gap < 30 ? Math.max(2, gap / 3) : 9.5;
+      const left = Math.min(gap, toEnd);                              // the last stop is the end of the trip
+      const target = left < 30 ? Math.max(2, left / 3) : 9.5;
       sim.v += (target - sim.v) * Math.min(1, dt * 1.5);
-      sim.s += sim.v * dt;
-      if (gap < 1.5) { sim.dwell = 8; sim.s = next.s + 1.6; }
+      sim.s = Math.min(sim.end, sim.s + sim.v * dt);
+      if (toEnd < 3) { sim.done = true; sim.v = 0; sim.s = sim.end; }              // back at the first stop: the trip is over
+      else if (gap < 3) { sim.dwell = 8; sim.s = next.s + 1.6; }      // (nextStop moves on 2 m before a stop, so test inside that)
     }
     const p = r.path.at(sim.s);
     Object.assign(sim, { x: p.x, y: p.y, h: p.h });
@@ -648,6 +655,7 @@ export async function setupExplore({ map, D, three, onStatus }) {
       : r.schedule ? (b.sched ? `Running to the timetable · ${b.plate}` : `Simulated: no shuttle is running right now (${r.runningNote()})`)
       : st.ride.live ? `Live · ${b.plate} · updated ${Math.round((Date.now() - b.tReport) / 1000)} s ago` : 'Simulated on the real route (no live bus right now)';
     // the route card on the right shows the route and the next stop, so the panel only says how the bus is running
+    if (b.done) { setHud(`<span class="muted">End of the trip · back at ${esc(r.stops[0].name)}.</span> Pick a route to ride again, or Walk to get off.`); return; }
     setHud(`<span class="muted">${live}</span>`);
   }
 
@@ -841,7 +849,7 @@ export async function setupExplore({ map, D, three, onStatus }) {
     st.busSpeed = k;
     if (st.mode === 'bus' && st.ride?.live && k > 1) {                     // real buses keep real time: ride a copy instead
       const live = vehicles.get(st.ride.id), rk = st.ride.route;
-      await startSim(rk); if (live) { sim.s = live.s; sim.v = live.v || 0; }
+      await startSim(rk); if (live) { sim.s = live.s; sim.v = live.v || 0; if (sim.end < sim.s) sim.end += routes[rk].path.L; }
       st.ride = { live: false, route: rk, fast: true };
     }
   }));

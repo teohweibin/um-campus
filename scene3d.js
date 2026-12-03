@@ -8,7 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildLandmarks, LANDMARK_SOURCES } from './landmarks.js?v=15';
 import { styleFor } from './styles.js?v=12';
-import { elev, flattenOnGround, flattenArray, setCamPos } from './terrain.js?v=5';
+import { elev, flattenOnGround, flattenArray, setCamPos, terrainGrid } from './terrain.js?v=6';
 import { heroTree, fillerTree, bushGeometry, treeMaterials } from './trees.js?v=6';
 import { lakeRing, PATH_OFFSET } from './lakeside.js?v=1';
 
@@ -580,9 +580,9 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
 
   // Depth: the map's own terrain is a coarser mesh than ours (and changes with distance and tilt), so on slopes
   // it poked up through the roads in patches. The layer clears the map's depth and lays down this instead: our
-  // terrain (the same DEM the shaders lift everything onto), invisible, on a 2 km grid that follows the camera
-  // a node every 6 m, exactly on the DEM's nodes. Hills still hide what is behind them; roads never fight it.
-  const DEPTH_STEP = 6, DEPTH_N = 334;
+  // terrain (the same DEM the shaders lift everything onto), invisible, on a 2 km grid that follows the camera,
+  // a node exactly on each of the DEM's nodes. Hills still hide what is behind them; roads never fight it.
+  const { half: DEPTH_HALF, step: DEPTH_STEP } = terrainGrid(), DEPTH_N = 2 * Math.round(1000 / DEPTH_STEP);
   const depthGround = new THREE.Mesh(new THREE.PlaneGeometry(DEPTH_STEP * DEPTH_N, DEPTH_STEP * DEPTH_N, DEPTH_N, DEPTH_N).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
   depthGround.position.y = -0.03; depthGround.renderOrder = -100; depthGround.frustumCulled = false; depthGround.matrixAutoUpdate = true;
@@ -608,7 +608,8 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
       camera.projectionMatrix = new THREE.Matrix4().fromArray(matrix).multiply(_mm);
       _cp.set(0, 0, -1).applyMatrix4(_inv.copy(camera.projectionMatrix).invert()); setCamPos(_cp);   // the eye, for crowns that fade near it
       placeSun();
-      depthGround.position.x = Math.round(_cp.x / DEPTH_STEP) * DEPTH_STEP; depthGround.position.z = Math.round(_cp.z / DEPTH_STEP) * DEPTH_STEP;
+      const snap = (v) => -DEPTH_HALF + Math.round((v + DEPTH_HALF) / DEPTH_STEP) * DEPTH_STEP;   // its nodes on the DEM's nodes
+      depthGround.position.x = snap(_cp.x); depthGround.position.z = snap(_cp.z);
       renderer.resetState();
       renderer.clearDepth();                                        // drop the map's terrain depth (see depthGround)
       renderer.render(scene, camera);
