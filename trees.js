@@ -140,6 +140,22 @@ export function bushGeometry(kind) {
   return { geo: toGeometry(bark, leaf), height: 1 };
 }
 
+// ---- far away: the same shape as one plain faceted crown on a trunk (about 30 triangles, opaque, no texture).
+// Chunks of trees switch to this beyond a few hundred metres, where the leaf cards are a few pixels anyway.
+const FAR = { rain: [0.42, 0.7, 0.56, 0.22], round: [0.36, 0.62, 0.38, 0.32], tall: [0.3, 0.64, 0.26, 0.38], filler: [0.56, 0.66, 0.36, 0.28] };
+export function farTree(kind) {
+  const [trunkTop, cy, rx, ry] = FAR[kind];
+  const paint = (g, col) => { g = g.toNonIndexed(); const n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) c.set(col, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.deleteAttribute('uv'); return g; };
+  const trunk = paint(new THREE.CylinderGeometry(0.02, 0.03, trunkTop, 5).translate(0, trunkTop / 2, 0), linear('#6e5844'));
+  const crown = paint(new THREE.IcosahedronGeometry(1, 0).scale(rx, ry, rx).translate(0, cy, 0), linear('#5f8f45'));
+  const g = new THREE.BufferGeometry();
+  for (const k of ['position', 'normal', 'color']) {
+    const a = trunk.attributes[k].array, b = crown.attributes[k].array, out = new Float32Array(a.length + b.length);
+    out.set(a); out.set(b, a.length); g.setAttribute(k, new THREE.BufferAttribute(out, 3));
+  }
+  return g;
+}
+
 // ---- materials: bark (vertex colour) and leaves (alpha-tested texture); both dissolve near the camera
 export function treeMaterials() {
   const map = leafTexture();

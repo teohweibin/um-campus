@@ -46,6 +46,7 @@ It can also be published as-is with GitHub Pages, Netlify or Vercel.
 | `directions.js` | Route planning and the directions panel |
 | `world.js` | Streets, street furniture, parked cars, traffic, pedestrians, night lighting |
 | `data/campus.json` | Campus buildings, roads, paths, trees and landmarks |
+| `data/corridor.json` | Buildings, roads, parks and trees along the off-campus bus routes (C, D, T789, T815) |
 | `data/bus.json` | T789 and T815 routes and stops |
 | `data/shuttle.json` | UM shuttle routes AB, BA, C, D, E and 13 with their stops and weekday timetable |
 | `data/streets.json` | Crossings, signals, gates, car parks, drains, fences, covered walkways |

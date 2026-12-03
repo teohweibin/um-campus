@@ -35,7 +35,44 @@ export const FACULTY_STYLES = [
 ];
 export const DEFAULT_STYLE = { key: 'default', wall: '#ece6da', accent: null, window: '#5d7178', pattern: 'plain' };
 
+// Outside the campus (the neighbourhood and the bus-route strips) there is no faculty to go by: the look comes
+// from the building's OpenStreetMap type (b.bt) or, if it has none, its height and size. Colours are picked from
+// small palettes of what Kuala Lumpur and Petaling Jaya streets look like, by a hash of the building's id so
+// every visit sees the same street.
+const HOUSE_WALLS = ['#f3efe6', '#efe3c8', '#f0d9c4', '#e9e4d0', '#dfe7de', '#f2e6b0', '#ead6d2', '#dde3ea', '#f4f1ea', '#e8dcc8'];
+const HOUSE_ROOFS = ['#a8583c', '#8c4a35', '#6b4a3a', '#4f565c', '#9a6a4a', '#7a3f33'];
+const FLAT_WALLS = ['#f2f1ec', '#e6e7e4', '#efe8da', '#e3e0d6', '#ecebe4', '#dfe2df'];
+const FLAT_BANDS = ['#c9c4b6', '#b9bec2', '#c7b7a0', '#a9b4b9'];
+const SHOP_WALLS = ['#f0ece4', '#ece4d4', '#e8e9e6', '#f1e6cf'];
+const SHOP_BANDS = ['#7a8a96', '#b6473c', '#2f5f8a', '#5d6b4f', '#c08a3e'];
+const HOUSE = new Set(['house', 'terrace', 'semidetached_house', 'detached', 'bungalow']);
+const FLATS = new Set(['apartments', 'residential', 'dormitory', 'hotel']);
+const OFFICE = new Set(['office', 'commercial']);
+const SHED = new Set(['roof', 'parking', 'shed', 'greenhouse', 'carport', 'garage', 'garages']);
+const INDUSTRY = new Set(['industrial', 'warehouse', 'service', 'transportation']);
+function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+const pickOf = (arr, h, salt = 0) => arr[((h >>> salt) % arr.length)];
+const looks = new Map();
+export function neighbourStyle(b) {
+  if (looks.has(b.id)) return looks.get(b.id);
+  const h = hash(String(b.id || b.c)), bt = b.bt, ht = b.h || 6, a = b.a || 200;
+  const kind = bt && HOUSE.has(bt) ? 'house' : bt && FLATS.has(bt) ? (ht > 12 ? 'flats' : 'house') : bt && OFFICE.has(bt) ? (ht > 24 ? 'tower' : 'shop')
+    : bt === 'retail' ? 'shop' : bt && SHED.has(bt) ? 'shed' : bt && INDUSTRY.has(bt) ? 'industry'
+    : ht <= 11 && a < 450 ? 'house' : ht >= 45 ? 'tower' : ht >= 18 ? 'flats' : a > 2500 && ht < 14 ? 'industry' : 'block';
+  let st;
+  if (kind === 'house') st = { key: 'house', wall: pickOf(HOUSE_WALLS, h), window: '#4e5a62', pattern: 'plain', roof: 'hip', roofColour: pickOf(HOUSE_ROOFS, h, 8) };
+  else if (kind === 'flats') st = { key: 'flats', wall: pickOf(FLAT_WALLS, h), accent: pickOf(FLAT_BANDS, h, 8), window: '#55626a', pattern: 'bands' };
+  else if (kind === 'tower') st = { key: 'tower', wall: '#dde2e5', accent: '#9aa6ae', window: h % 3 ? '#3b5568' : '#2e4a5e', pattern: 'glass' };
+  else if (kind === 'shop') st = { key: 'shop', wall: pickOf(SHOP_WALLS, h), accent: pickOf(SHOP_BANDS, h, 8), window: '#4d5961', pattern: 'topband' };
+  else if (kind === 'industry') st = { key: 'industry', wall: '#d9d7d0', window: '#5a6166', pattern: 'plain', concrete: true };
+  else if (kind === 'shed') st = { key: 'shed', wall: '#cfd2d2', window: '#5a6166', pattern: 'plain', noWindows: true, concrete: true };
+  else st = { key: 'block', wall: pickOf(['#ece6da', '#eee9e0', '#e6e3db', '#efe4d0', '#e2e4e0'], h), accent: pickOf(FLAT_BANDS, h, 8), window: '#55626a', pattern: h % 2 ? 'bands' : 'plain' };
+  looks.set(b.id, st);
+  return st;
+}
+
 export function styleFor(b, zones) {
+  if (!b.u) return neighbourStyle(b);
   const z = b.z != null ? zones[b.z] : null;
   if (z) for (const s of FACULTY_STYLES) if (s.match.test(z.name) || (z.en && s.match.test(z.en))) return s;
   if (b.n) for (const s of FACULTY_STYLES) if (s.match.test(b.n)) return s;

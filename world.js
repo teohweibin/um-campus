@@ -139,7 +139,23 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
   let zx0 = Infinity, zy0 = Infinity, zx1 = -Infinity, zy1 = -Infinity;
   for (const f of D.campus) for (let i = 0; i < f.length; i += 2) { zx0 = Math.min(zx0, f[i]); zx1 = Math.max(zx1, f[i]); zy0 = Math.min(zy0, f[i + 1]); zy1 = Math.max(zy1, f[i + 1]); }
   const M = 300; zx0 -= M; zy0 -= M; zx1 += M; zy1 += M;
-  const inZone = (x, y) => x > zx0 && x < zx1 && y > zy0 && y < zy1;
+  // ...and the strips along the off-campus bus routes (build_corridor.py), so their streets are built too
+  const czone = new Map(), CZ = 100, CR = (D.corridor?.radius || 0) + 40;
+  for (const id of D.corridor?.routes || []) {
+    const P = explore.routes?.[id]?.path?.p || [];
+    for (let i = 0; i < P.length - 1; i++) {
+      const [ax, ay] = P[i], [bx, by] = P[i + 1];
+      for (let gx = Math.floor((Math.min(ax, bx) - CR) / CZ); gx <= Math.floor((Math.max(ax, bx) + CR) / CZ); gx++)
+        for (let gy = Math.floor((Math.min(ay, by) - CR) / CZ); gy <= Math.floor((Math.max(ay, by) + CR) / CZ); gy++) {
+          const k = gx + ',' + gy; if (!czone.has(k)) czone.set(k, []); czone.get(k).push([ax, ay, bx, by]);
+        }
+    }
+  }
+  const inCorridor = (x, y) => (czone.get(Math.floor(x / CZ) + ',' + Math.floor(y / CZ)) || []).some(([ax, ay, bx, by]) => {
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2));
+    return Math.hypot(x - ax - t * dx, y - ay - t * dy) < CR;
+  });
+  const inZone = (x, y) => (x > zx0 && x < zx1 && y > zy0 && y < zy1) || inCorridor(x, y);
   const inCampus = (x, y) => D.campus.some((f) => pip(x, y, f));
   // a point every 6 m or so, so the road surfaces follow the ground between the mapped vertices
   const dense = (p) => { const o = []; for (let i = 0; i < p.length; i += 3) { o.push(p[i], p[i + 1], p[i + 2]); if (i + 5 < p.length) { const L = Math.hypot(p[i + 3] - p[i], p[i + 4] - p[i + 1]), n = Math.floor(L / 6); for (let k = 1; k < n; k++) { const t = k / n; o.push(p[i] + (p[i + 3] - p[i]) * t, p[i + 1] + (p[i + 4] - p[i + 1]) * t, p[i + 2] + (p[i + 5] - p[i + 2]) * t); } } } return o; };

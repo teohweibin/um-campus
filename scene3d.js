@@ -7,9 +7,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildLandmarks, LANDMARK_SOURCES } from './landmarks.js?v=15';
-import { styleFor } from './styles.js?v=12';
+import { styleFor, neighbourStyle } from './styles.js?v=13';
 import { elev, flattenOnGround, flattenArray, setCamPos, terrainGrid } from './terrain.js?v=6';
-import { heroTree, fillerTree, bushGeometry, treeMaterials } from './trees.js?v=6';
+import { heroTree, fillerTree, bushGeometry, farTree, treeMaterials } from './trees.js?v=7';
 import { lakeRing, PATH_OFFSET } from './lakeside.js?v=1';
 
 const CDN = 'https://polyfork.dev/cdn/';
@@ -36,8 +36,9 @@ export const ASSETS = {
   bench: { slug: 'campus-bench-0d6036', name: 'Campus Bench', h: [0.6, 0.6] },
 };
 // detail levels: a group is drawn only at or above its zoom
-const LOD = { trees: 13.5, windows: 15.3, facade: 14.5, shrubs: 15.8, ground: 16.6, furniture: 16.2 };
+const LOD = { trees: 13.5, windows: 15.3, facade: 14.5, shrubs: 15.8, ground: 16.6, furniture: 16.2, windowsOut: 15.3, facadeOut: 14.5 };
 const CHUNK = 220; // metres per instancing chunk, so off-screen chunks are culled
+const NEAR_TREES = 260, NEAR_BUSHES = 160;   // metres: leaf-card trees and bushes this close to the camera (see lodPairs)
 
 // ----------------------------------------------------------------------------- deterministic random
 let seed = 1234567;
@@ -237,7 +238,7 @@ function placeAll(D, replaced) {
 // ----------------------------------------------------------------------------- window rows on campus buildings (illustrative)
 // facade detail on campus buildings: window rows (always) and, in the realistic view, each faculty's
 // colours, patterns and roofs from FACULTY_STYLES (styles.js). Window rows are illustrative, one per storey.
-function facades(D, replaced, styleFor) {
+function facades(D, replaced, styleFor, pick = (b) => b.u, framed = true) {
   const W = { p: [], c: [] }, A = { p: [], c: [] }, G = { p: [], uv: [] };
   const col = new THREE.Color();
   const push = (buf, hex, pts) => { col.set(hex).convertSRGBToLinear(); for (let i = 0; i < pts.length; i += 3) { buf.p.push(pts[i], pts[i + 1], pts[i + 2]); buf.c.push(col.r, col.g, col.b); } };
@@ -255,7 +256,9 @@ function facades(D, replaced, styleFor) {
     G.uv.push(u0, 0, u1, 0, u1, 1, u0, 0, u1, 1, u0, 1);
   };
   for (const [i, b] of D.buildings.entries()) {
-    if (!b.u || replaced.has(i) || (b.a || 0) < 60 || b.h < 3.2) continue;
+    if (!pick(b) || replaced.has(i) || b.h < 3.2) continue;
+    if (b.a == null) { let A2 = 0; for (let k = 0; k < b.f.length - 2; k += 2) A2 += b.f[k] * b.f[k + 3] - b.f[k + 2] * b.f[k + 1]; b.a = Math.round(Math.abs(A2) / 2); }   // (the neighbourhood's records have no area)
+    if (b.a < 60) continue;
     const st = styleFor(b, D.zones), w0 = W.p.length, a0 = A.p.length, g0 = G.p.length;
     const lv = +b.lv || 0, FL = lv ? Math.min(Math.max(b.h / lv, 3), 4.5) : 3.6, base = b.mh || 0, floors = Math.min(Math.floor((b.h - base) / FL), 30);
     const f = b.f, n = f.length / 2;
@@ -270,7 +273,7 @@ function facades(D, replaced, styleFor) {
       for (let fl = 0; fl < floors; fl++) {
         const z0 = base + fl * FL + FL * (glass ? 0.12 : 0.32), z1 = z0 + FL * (glass ? 0.8 : 0.42);
         if (z1 > b.h - 0.4) break;
-        for (let w = 0; w < m; w++) { const t = s0 + w * pitch; panel(W, st.window || '#5d7178', e, t - wide / 2, t + wide / 2, z0, z1, 0.3); if (glass) glassPanel(e, t - wide / 2, t + wide / 2, z0, z1, true); else glassPanel(e, t - wide / 2 - 0.12, t + wide / 2 + 0.12, z0 - 0.12, z1 + 0.12, false); }
+        if (!st.noWindows) for (let w = 0; w < m; w++) { const t = s0 + w * pitch; panel(W, st.window || '#5d7178', e, t - wide / 2, t + wide / 2, z0, z1, 0.3); if (!framed) { /* plain windows only (outside the campus, where there are thousands) */ } else if (glass) glassPanel(e, t - wide / 2, t + wide / 2, z0, z1, true); else glassPanel(e, t - wide / 2 - 0.12, t + wide / 2 + 0.12, z0 - 0.12, z1 + 0.12, false); }
       }
       if (!st.accent) continue;
       const ac = st.accent, top = b.h;
@@ -373,10 +376,10 @@ function blockMaterials(repaint) {
   };
   return [mk('plaster'), mk('concrete')];
 }
-function campusBlocks(D, replaced, repaint) {
+function campusBlocks(D, replaced, repaint, pick = (b) => b.u) {
   const sets = { tex: { geos: [], ranges: [], v0: 0, conc: [] } };
   for (const [i, b] of D.buildings.entries()) {
-    if (!b.u || replaced.has(i)) continue;
+    if (!pick(b) || replaced.has(i)) continue;
     const S = sets.tex;
     const pts = []; for (let k = 0; k < b.f.length; k += 2) pts.push(new THREE.Vector2(b.f[k], b.f[k + 1]));
     if (pts.length > 2 && pts[0].equals(pts[pts.length - 1])) pts.pop();
@@ -390,7 +393,7 @@ function campusBlocks(D, replaced, repaint) {
     wallUVs(g);                                                     // before levelling, so the texture rows stay level
     flattenOnGround(g.attributes.position, 0, n, b.c[0], b.c[1]);   // flat roof, walls down to the slope
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-    S.geos.push(g); S.ranges.push([i, S.v0, S.v0 + n]); S.conc.push([S.v0, S.v0 + n, CONCRETE_WALLS.has(b.cat)]); S.v0 += n;
+    S.geos.push(g); S.ranges.push([i, S.v0, S.v0 + n]); S.conc.push([S.v0, S.v0 + n, CONCRETE_WALLS.has(b.cat) || (!b.u && !!neighbourStyle(b).concrete)]); S.v0 += n;
   }
   const group = new THREE.Group(), col = new THREE.Color(), parts = [];
   for (const [key, S] of Object.entries(sets)) {
@@ -544,6 +547,7 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     if (key !== shadowKey || ++shadowTick % 90 === 0) { shadowKey = key; renderer.shadowMap.needsUpdate = on; }
     return on;
   }
+  const lodPairs = [];              // tree and bush chunks: [near mesh, far mesh or null] (filled once the trees load)
   const groups = { trees: new THREE.Group(), shrubs: new THREE.Group(), ground: new THREE.Group(), furniture: new THREE.Group(), windows: new THREE.Group() };
   Object.values(groups).forEach((g) => scene.add(g));
 
@@ -552,63 +556,74 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
   scene.add(lm.group);
   levelLandmarks(lm.group);
   const replaced = new Set(lm.replaces);
-  const blocks = campusBlocks(D, replaced, () => map.triggerRepaint());
-  blocks.userData.recolour((b) => styleFor(b, D.zones).wall);
-  scene.add(blocks);
-  let selMesh = null, floorMesh = null;
-  const fac = facades(D, replaced, styleFor);
-  groups.windows.add(fac.windows); groups.windows.add(fac.glass);
-  // night: the same windows, about 60% of them lit warm yellow (unlit material, so they glow)
-  const litWin = (() => {
-    const g = fac.windows.geometry.clone(), c = g.attributes.color.clone(), col = new THREE.Color();
-    const warm = ['#ffe199', '#ffedbd', '#ffd57a', '#fff4d6'];
-    for (let v = 0; v < c.count; v += 6) {
-      const on = Math.random() < 0.68;
-      col.set(on ? warm[Math.floor(Math.random() * warm.length)] : '#18212a').convertSRGBToLinear();
-      for (let k = 0; k < 6 && v + k < c.count; k++) c.setXYZ(v + k, col.r, col.g, col.b);
-    }
-    g.setAttribute('color', c);
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
-    m.visible = false; m.frustumCulled = false;
-    return m;
-  })();
-  groups.windows.add(litWin);
-  // ...and a soft glow round every lit window: a larger pane in the same plane, a radial fade, added on top,
-  // so the light spills a little onto the wall around the frame
-  const winGlow = (() => {
-    const src = litWin.geometry, P = src.attributes.position, C = src.attributes.color;
-    const pos = [], col = [], uv = [], a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3(), cen = new THREE.Vector3(), u = new THREE.Vector3(), w = new THREE.Vector3();
-    for (let v = 0; v + 5 < P.count; v += 6) {
-      if (C.getX(v) + C.getY(v) < 0.4) continue;                     // a dark (unlit) window
-      // the quad's corners are v, v+1, v+2 and v+5 (two triangles: 0 1 2, 0 2 5)
-      a.fromBufferAttribute(P, v); b.fromBufferAttribute(P, v + 1); d.fromBufferAttribute(P, v + 5);
-      u.subVectors(b, a).multiplyScalar(0.5); w.subVectors(d, a).multiplyScalar(0.5);   // half width, half height
-      cen.copy(a).add(u).add(w);
-      u.multiplyScalar(2.1); w.multiplyScalar(2.6);
-      const q = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
-      for (const [i, j] of q) {
-        pos.push(cen.x + u.x * i + w.x * j, cen.y + u.y * i + w.y * j, cen.z + u.z * i + w.z * j);
-        col.push(C.getX(v), C.getY(v), C.getZ(v)); uv.push((i + 1) / 2, (j + 1) / 2);
+  // buildings in two sets: the campus, and everything outside it (the neighbourhood and the strips the
+  // off-campus buses run through, build_corridor.py). Both get the same walls, windows and night lights; the
+  // outside set follows the Surroundings switch.
+  function buildingSet(pick, framed = true) {
+    const blocks = campusBlocks(D, replaced, () => map.triggerRepaint(), pick);
+    blocks.userData.recolour((b) => styleFor(b, D.zones).wall);
+    const fac = facades(D, replaced, styleFor, pick, framed);
+    // night: the same windows, about 60% of them lit warm yellow (unlit material, so they glow)
+    const litWin = (() => {
+      const g = fac.windows.geometry.clone(), c = g.attributes.color.clone(), col = new THREE.Color();
+      const warm = ['#ffe199', '#ffedbd', '#ffd57a', '#fff4d6'];
+      for (let v = 0; v < c.count; v += 6) {
+        const on = Math.random() < 0.68;
+        col.set(on ? warm[Math.floor(Math.random() * warm.length)] : '#18212a').convertSRGBToLinear();
+        for (let k = 0; k < 6 && v + k < c.count; k++) c.setXYZ(v + k, col.r, col.g, col.b);
       }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    const cv = document.createElement('canvas'); cv.width = cv.height = 64; const x = cv.getContext('2d');
-    const gr = x.createRadialGradient(32, 32, 4, 32, 32, 32);
-    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-    x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
-    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), vertexColors: true, transparent: true, opacity: 0.5,
-      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-    m.visible = false; m.frustumCulled = false; m.renderOrder = 3;
-    return m;
-  })();
-  groups.windows.add(winGlow);
-  groups.facade = new THREE.Group(); groups.facade.add(fac.facade); scene.add(groups.facade);
-  blocks.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+      g.setAttribute('color', c);
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+      m.visible = false; m.frustumCulled = false;
+      return m;
+    })();
+    // ...and a soft glow round every lit window: a larger pane in the same plane, a radial fade, added on top,
+    // so the light spills a little onto the wall around the frame
+    const winGlow = (() => {
+      const src = litWin.geometry, P = src.attributes.position, C = src.attributes.color;
+      const pos = [], col = [], uv = [], a = new THREE.Vector3(), b = new THREE.Vector3(), d = new THREE.Vector3(), cen = new THREE.Vector3(), u = new THREE.Vector3(), w = new THREE.Vector3();
+      for (let v = 0; v + 5 < P.count; v += 6) {
+        if (C.getX(v) + C.getY(v) < 0.4) continue;                     // a dark (unlit) window
+        // the quad's corners are v, v+1, v+2 and v+5 (two triangles: 0 1 2, 0 2 5)
+        a.fromBufferAttribute(P, v); b.fromBufferAttribute(P, v + 1); d.fromBufferAttribute(P, v + 5);
+        u.subVectors(b, a).multiplyScalar(0.5); w.subVectors(d, a).multiplyScalar(0.5);   // half width, half height
+        cen.copy(a).add(u).add(w);
+        u.multiplyScalar(2.1); w.multiplyScalar(2.6);
+        const q = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
+        for (const [i, j] of q) {
+          pos.push(cen.x + u.x * i + w.x * j, cen.y + u.y * i + w.y * j, cen.z + u.z * i + w.z * j);
+          col.push(C.getX(v), C.getY(v), C.getZ(v)); uv.push((i + 1) / 2, (j + 1) / 2);
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      const cv = document.createElement('canvas'); cv.width = cv.height = 64; const x = cv.getContext('2d');
+      const gr = x.createRadialGradient(32, 32, 4, 32, 32, 32);
+      gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv), vertexColors: true, transparent: true, opacity: 0.5,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      m.visible = false; m.frustumCulled = false; m.renderOrder = 3;
+      return m;
+    })();
+    blocks.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+    fac.facade.receiveShadow = true;
+    return { blocks, fac, litWin, winGlow };
+  }
+  const inside = buildingSet((b) => b.u), outside = buildingSet((b) => !b.u, false);
+  const sets = [inside, outside];
+  scene.add(inside.blocks, outside.blocks);
+  groups.windowsOut = new THREE.Group(); groups.facadeOut = new THREE.Group(); scene.add(groups.windowsOut, groups.facadeOut);
+  groups.facade = new THREE.Group(); scene.add(groups.facade);
+  for (const [set, win, fa] of [[inside, groups.windows, groups.facade], [outside, groups.windowsOut, groups.facadeOut]]) {
+    win.add(set.fac.windows, set.fac.glass, set.litWin, set.winGlow); fa.add(set.fac.facade);
+  }
+  const blocks = inside.blocks, fac = inside.fac;                  // (selection and floors work on the campus set)
+  let selMesh = null, floorMesh = null;
   lm.group.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
-  fac.facade.receiveShadow = true;
+  // (each set marks its own facade as a shadow receiver)
 
   // Depth: the map's own terrain is a coarser mesh than ours (and changes with distance and tilt), so on slopes
   // it poked up through the roads in patches. The layer clears the map's depth and lays down this instead: our
@@ -633,7 +648,8 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     },
     render(gl, matrix) {
       const z = map.getZoom();
-      for (const [k, g] of Object.entries(groups)) g.visible = z >= LOD[k] && (k === 'windows' || k === 'furniture' || (k === 'facade' ? layer.realistic !== false : layer.greenery !== false));
+      for (const [k, g] of Object.entries(groups)) g.visible = z >= LOD[k] && (k.endsWith('Out') ? layer.neighbours !== false : true) && (k === 'windows' || k === 'windowsOut' || k === 'furniture' || (k === 'facade' || k === 'facadeOut' ? layer.realistic !== false : layer.greenery !== false));
+      outside.blocks.visible = layer.neighbours !== false;
       // with terrain on, MapLibre lifts its own camera by the ground height at the centre but leaves that out of
       // the matrix it hands custom layers: take it off here so heights above sea level land on the map's ground
       _mm.copy(modelMatrix); _mm.elements[14] -= (map.transform.elevation || 0) * s;
@@ -642,6 +658,12 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
       placeSun();
       const snap = (v) => -DEPTH_HALF + Math.round((v + DEPTH_HALF) / DEPTH_STEP) * DEPTH_STEP;   // its nodes on the DEM's nodes
       depthGround.position.x = snap(_cp.x); depthGround.position.z = snap(_cp.z);
+      // tree level of detail, by each chunk's distance from the camera along the ground
+      for (const [near, far] of lodPairs) {
+        const d = Math.hypot(near.userData.cx - _cp.x, near.userData.cy + _cp.z) - near.userData.r;
+        const close = d < (far ? NEAR_TREES : NEAR_BUSHES);
+        near.visible = close; if (far) far.visible = !close;
+      }
       renderer.resetState();
       renderer.clearDepth();                                        // drop the map's terrain depth (see depthGround)
       renderer.render(scene, camera);
@@ -699,6 +721,16 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   const counts = {};
   const treeMat = material.clone(); treeMat.userData.camFade = true;   // crowns dissolve round the camera
+  // level of detail: a chunk of grown trees within NEAR_TREES m of the camera shows its leaf cards; beyond, a
+  // plain crown per tree (same instances, same colours). Grown bushes simply go beyond NEAR_BUSHES m.
+  const farMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const FAR_KIND = { grownRain: 'rain', grownRound: 'round', grownTall: 'tall' }, farGeos = {};
+  const withFar = (mesh, kind) => {
+    const far = new THREE.InstancedMesh(farGeos[kind] ||= farTree(kind), farMat, mesh.count);
+    far.instanceMatrix = mesh.instanceMatrix; far.instanceColor = mesh.instanceColor;
+    far.boundingSphere = mesh.boundingSphere; far.castShadow = true; far.visible = false;
+    mesh.parent.add(far); lodPairs.push([mesh, far]);
+  };
   for (const [key, list] of buckets) {
     const [k, lod] = key.split('|');
     const a = assets[k];
@@ -716,6 +748,7 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     mesh.userData.lod = lod; mesh.userData.cx = mesh.boundingSphere.center.x; mesh.userData.cy = -mesh.boundingSphere.center.z; mesh.userData.r = mesh.boundingSphere.radius;
     if (lod === 'trees') mesh.castShadow = true;
     groups[lod].add(mesh);
+    if (FAR_KIND[k]) withFar(mesh, FAR_KIND[k]); else if (k.startsWith('grownBush')) lodPairs.push([mesh, null]);
     counts[k] = (counts[k] || 0) + list.length;
   }
   // canopy fill: a trunk and sixteen small leaf cards (~70 triangles) per tree, at its measured height, in chunks
@@ -737,6 +770,7 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
       mesh.userData.lod = 'trees'; mesh.userData.cx = mesh.boundingSphere.center.x; mesh.userData.cy = -mesh.boundingSphere.center.z; mesh.userData.r = mesh.boundingSphere.radius;
       mesh.castShadow = true;
       groups.trees.add(mesh);
+      withFar(mesh, 'filler');
     }
     counts.canopyFill = fillTrees.length;
   }
@@ -768,7 +802,8 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     setStreetView(on) { layer.street = on; map.triggerRepaint(); },
     setRealistic(on) { layer.realistic = on; map.triggerRepaint(); },
     // night: moonlight instead of sunshine, windows lit
-    setNight(on) { layer.night = on; this.applyLight(); fac.windows.visible = !on; fac.glass.visible = !on; litWin.visible = on; winGlow.visible = on; },
+    setNight(on) { layer.night = on; this.applyLight(); for (const t of sets) { t.fac.windows.visible = !on; t.fac.glass.visible = !on; t.litWin.visible = on; t.winGlow.visible = on; } },
+    setNeighbours(on) { layer.neighbours = on; map.triggerRepaint(); },
     // rain: an overcast sky, flat grey light and hardly any sun
     setRain(on) { layer.rain = on; this.applyLight(); },
     applyLight() {
@@ -781,7 +816,7 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     lamps: P.filter((p) => p[0] === 'lamp').map((p) => [p[1], p[2]]),
     benches: P.filter((p) => p[0] === 'bench').map((p) => [p[1], p[2], p[4]]),
     // colour the campus blocks: colourOf(building, index) -> '#rrggbb'
-    setColours(colourOf) { blocks.userData.recolour(colourOf); map.triggerRepaint(); },
+    setColours(colourOf) { for (const t of sets) t.blocks.userData.recolour(colourOf); map.triggerRepaint(); },
     highlight(b) {
       if (selMesh) { scene.remove(selMesh); selMesh.geometry.dispose(); selMesh = null; }
       if (b) {

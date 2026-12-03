@@ -2,7 +2,7 @@
 // Base map: OpenFreeMap vector tiles (OpenStreetMap data), restyled in warm paper colours with a teal accent.
 // Campus layer: data/campus.json (built by build_site_data.py from OpenStreetMap).
 /* global maplibregl */
-import { styleFor, FACULTY_STYLES } from './styles.js?v=12';
+import { styleFor, FACULTY_STYLES } from './styles.js?v=13';
 const $ = (s) => document.querySelector(s);
 const isSmall = matchMedia('(max-width: 680px)').matches;
 
@@ -108,7 +108,7 @@ function applyColours() {
   map.setPaintProperty('um-3d', 'fill-extrusion-color', layers.realistic ? ['case', sel, TEAL, ['get', 'wall']]
     : ['case', sel, TEAL, ['in', ['get', 'cat'], ['literal', [...activeCats]]], ['get', 'color'], '#ece7dc']);
   // once the 3D layer draws the campus blocks itself, colour those instead
-  three?.setColours((b) => (layers.realistic ? styleFor(b, D.zones).wall : activeCats.has(b.cat) ? (CATS[b.cat] || CATS.other).color : '#ece7dc'));
+  three?.setColours((b) => (layers.realistic ? styleFor(b, D.zones).wall : !b.u ? NEIGHBOUR : activeCats.has(b.cat) ? (CATS[b.cat] || CATS.other).color : '#ece7dc'));
 }
 function setRealistic(on) {
   layers.realistic = on;
@@ -566,7 +566,7 @@ document.querySelectorAll('[data-layer]').forEach((chip) => (chip.onclick = () =
   layers[k] = !layers[k];
   chip.classList.toggle('on', layers[k]);
   if (k === 'trees') { map.setLayoutProperty('trees', 'visibility', vis(layers.trees)); three?.setGreenery(layers.trees); }
-  if (k === 'neighbours') { map.setLayoutProperty('nb-3d', 'visibility', vis(layers.neighbours)); buildUI.drawLegend?.(); }
+  if (k === 'neighbours') { map.setLayoutProperty('nb-3d', 'visibility', vis(layers.neighbours)); three?.setNeighbours?.(layers.neighbours); buildUI.drawLegend?.(); }
   if (k === 'realistic') { layers[k] = !layers[k]; setRealistic(!layers[k]); return; }
   if (k === 'labels') {
     ['zone-label', 'um-label', 'road-name', 'place'].forEach((id) => map.setLayoutProperty(id, 'visibility', vis(layers.labels)));
@@ -745,7 +745,7 @@ async function load3D() {
       if (!map.getSource('terrain')) map.addSource('terrain', { ...style.sources.dem });
       map.setTerrain({ source: 'terrain', exaggeration: 1 });
     }
-    const { add3D, ASSETS } = await import('./scene3d.js?v=71');
+    const { add3D, ASSETS } = await import('./scene3d.js?v=77');
     ($('#statusTxt') || {}).textContent = 'Loading 3D greenery';
     three = await add3D(map, D, { beforeId: 'nb-3d',   // before the map's own 3D buildings, so they take our depth (scene3d.js depthGround)
        onProgress: (n, t) => (($('#statusTxt') || {}).textContent = `3D models ${n}/${t}`) });
@@ -753,6 +753,8 @@ async function load3D() {
     window.__um.three = three;
     // the 3D layer now draws the campus blocks; MapLibre keeps them invisible, only for clicking
     map.setPaintProperty('um-3d', 'fill-extrusion-opacity', 0);
+    map.setPaintProperty('nb-3d', 'fill-extrusion-opacity', 0);     // the 3D scene draws the outside buildings too (kept for clicks)
+    three.setNeighbours?.(layers.neighbours);
     applyColours();
     if (current?.b) three.highlight(current.b);
     const notReplaced = ['!', ['in', ['get', 'i'], ['literal', replacedIds]]];
@@ -780,7 +782,7 @@ async function load3D() {
     window.__um.directions = setupDirections({ map, D, explore: ex, places: directionPlaces(), onOpen: () => { $('#info').hidden = true; $('#legend').hidden = true; } });
     // the game world: 3D streets, furniture, parked cars, traffic and pedestrians
     try {
-      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=79');
+      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=80');
       window.__um.world = await setupWorld({ map, D, three, explore: ex, planner: window.__um.directions.planner, onStatus: (t) => (($('#statusTxt') || {}).textContent = t) });
       ($('#modelCredits') || {}).innerHTML += ' Streets: ' + Object.values(WORLD_MODELS).map((a) => `<a href="https://polyfork.dev/asset/${a.slug}" target="_blank" rel="noopener">${esc(a.name)}</a>`).join(' · ') + ' by Polyfork (CC BY 4.0).';
       console.info('world', JSON.stringify(window.__um.world.counts));
@@ -820,6 +822,14 @@ async function load3D() {
 placePanels();
 try {
   D = await (await fetch('data/campus.json', { cache: 'no-cache' })).json();
+  // the strips the off-campus buses run through (build_corridor.py): their buildings, roads, parks and trees join
+  // the campus lists, so the map, the 3D scene, the streets and the minimap all draw them like the rest
+  try {
+    const C = await (await fetch('data/corridor.json?v=2')).json();
+    for (const k of ['buildings', 'roads', 'paths', 'green', 'water', 'trees']) if (C[k]) D[k].push(...C[k]);
+    if (C.types) for (const b of D.buildings) if (!b.u && C.types[b.id]) b.bt = C.types[b.id];   // OSM types of the neighbourhood, for their look
+    D.corridor = { routes: C.routes, radius: C.radius };
+  } catch (err) { console.warn('corridor.json', err); }
   if (!map.isStyleLoaded()) await new Promise((r) => map.once('load', r));
   addCampus();
   const core = D.districts.find((d) => d.id === 'core') || D.districts[0];

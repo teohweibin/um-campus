@@ -21,7 +21,7 @@ with a link back to this repository.
 2. Map data (data/)
 
 The files in data/ (campus.json, streets.json, bus.json, shuttle.json,
-terrain.json and terrain.bin) are derived from the OpenStreetMap database and
+terrain.json, terrain.bin and corridor.json) are derived from the OpenStreetMap database and
 the other open datasets listed in README.md. They are NOT covered by
 section 1. Where they contain OpenStreetMap data they are available under the
 Open Database License (ODbL) 1.0:
