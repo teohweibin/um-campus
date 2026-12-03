@@ -214,7 +214,10 @@ function mainLibrary(D, byId) {
       }
     }
   }
-  return { group: k.build(), replaces: ['way/263611204'] };
+  // with the parts OpenStreetMap maps inside it (wings, stair tower, porch, the covered way's columns), which the Blender model draws too
+  const parts = ['way/1234992167', 'way/1234992168', 'way/999459358', 'way/999459359', 'way/1007653251', 'way/1105146274', 'way/1234996346', 'way/1234996347'];
+  for (let n = 44; n <= 55; n++) parts.push(`way/12349889${n}`);
+  return { group: k.build(), replaces: ['way/263611204', ...parts] };
 }
 
 // ----------------------------------------------------------------------------- Menara Kejuruteraan

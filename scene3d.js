@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { buildLandmarks, LANDMARK_SOURCES } from './landmarks.js?v=15';
+import { buildLandmarks, LANDMARK_SOURCES } from './landmarks.js?v=16';
 import { styleFor, neighbourStyle } from './styles.js?v=13';
 import { elev, flattenOnGround, flattenArray, setCamPos, terrainGrid } from './terrain.js?v=7';
 import { heroTree, fillerTree, bushGeometry, farTree, treeMaterials } from './trees.js?v=7';
@@ -676,14 +676,15 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
   };
   map.addLayer(layer, beforeId);
 
-  // Dewan Tunku Canselor modelled in Blender (build_landmark.py, models/dtc.glb): it takes the place of the
-  // coded one once it has loaded, levelled onto the ground the same way. Its glass reflects the sky by day and
-  // glows warm at night, like the windows of the other buildings.
-  const dtcCoded = lm.models.dtc?.group, dtcB = D.buildings.find((x) => x.id === 'way/278144675');
-  if (dtcCoded && dtcB) {
-    new GLTFLoader().loadAsync('models/dtc.glb?v=1').then((gltf) => {
+  // landmarks modelled in Blender (build_landmark.py, build_library.py -> models/*.glb): each takes the place of
+  // its coded version once it has loaded, levelled onto the ground the same way. Their glass reflects the sky
+  // by day and glows warm at night, like the windows of the other buildings.
+  for (const [key, url, origin] of [['dtc', 'models/dtc.glb?v=1', 'way/278144675'], ['library', 'models/library.glb?v=1', 'way/263611204']]) {
+    const coded = lm.models[key]?.group, at = D.buildings.find((x) => x.id === origin);
+    if (!coded || !at) continue;
+    new GLTFLoader().loadAsync(url).then((gltf) => {
       const wrap = new THREE.Group(), model = gltf.scene;
-      model.position.set(dtcB.c[0], 0, -dtcB.c[1]); wrap.add(model);
+      model.position.set(at.c[0], 0, -at.c[1]); wrap.add(model);
       model.traverse((o) => {
         if (!o.isMesh) return;
         o.castShadow = o.receiveShadow = true;
@@ -692,10 +693,10 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
         if (/glass|slit|skylight/.test(m.name)) dtcGlow.push(m);
       });
       levelLandmarks(wrap);
-      dtcCoded.visible = false; scene.add(wrap);
+      coded.visible = false; scene.add(wrap);
       setDtcNight(!!layer.night);
       map.triggerRepaint();
-    }).catch((err) => console.warn('models/dtc.glb', err));
+    }).catch((err) => console.warn(url, err));
   }
 
   // your own models (Blender, photo scans): models/models.json lists them; each replaces an OSM building
