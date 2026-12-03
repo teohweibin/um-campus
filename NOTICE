@@ -1,0 +1,42 @@
+UM Campus — notices for material not covered by the MIT License
+
+The MIT License in LICENSE covers the code, styles, page layout, 3D scene
+construction, game logic, visual design and the 3D models in models/ made for
+this project. The material below keeps its own licence.
+
+1. Map data (data/)
+
+The files in data/ (campus.json, streets.json, bus.json, shuttle.json,
+terrain.json, terrain.bin and corridor.json) are derived from the OpenStreetMap
+database and the other open datasets listed in README.md. Where they contain
+OpenStreetMap data they are available under the Open Database License
+(ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/
+
+  Map data © OpenStreetMap contributors, https://www.openstreetmap.org/copyright
+
+Other data in these files keeps the licence of its source:
+  - Building heights: Google Open Buildings 2.5D Temporal, CC BY 4.0
+  - Tree positions and heights: Meta & WRI High Resolution Canopy Height Maps, CC BY 4.0
+  - Building names: Overture Maps Foundation, CDLA-Permissive-2.0
+  - Bus routes and stops: Prasarana via data.gov.my, CC BY 4.0
+  - Terrain heights: AWS Terrain Tiles (see https://registry.opendata.aws/terrain-tiles/)
+  - UM shuttle routes and timetable: published by Universiti Malaya, Office of
+    the Chief Facility Officer (https://jpphb.um.edu.my/transport)
+
+2. Third-party software, services and models
+
+These are not part of this repository. They are loaded from their own servers
+at run time and remain under their own licences:
+  - MapLibre GL JS (BSD-3-Clause) and three.js (MIT)
+  - Base map tiles from OpenFreeMap / OpenMapTiles
+  - 3D models from Polyfork (https://polyfork.dev), CC BY 4.0
+
+The textures in textures/ are from ambientCG (https://ambientcg.com) and are in
+the public domain (CC0 1.0).
+
+3. Not an official site
+
+UM Campus is an unofficial student project and is not affiliated with or
+endorsed by Universiti Malaya. "Universiti Malaya", "UM" and related names
+belong to their respective owners. Bus times, routes and directions are for
+guidance only.

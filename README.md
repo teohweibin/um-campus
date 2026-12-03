@@ -54,7 +54,7 @@ It can also be published as-is with GitHub Pages, Netlify or Vercel.
 
 ## Licence
 
-The website's code and design are © 2026 teohweibin, all rights reserved: please ask before copying, reusing or redeploying them. The map data in `data/` stays open under the ODbL 1.0, and third-party data, software and models keep their own licences (below). See [LICENSE](LICENSE) for the full terms.
+The website's code, design and its own 3D models are released under the [MIT License](LICENSE), © 2026 teohweibin. The map data in `data/` stays open under the ODbL 1.0, and third-party data, software, models and textures keep their own licences (below and in [NOTICE](NOTICE)).
 
 ## Data sources and licences
 
