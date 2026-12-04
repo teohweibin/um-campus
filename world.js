@@ -1114,13 +1114,13 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
   const beamMat = new THREE.MeshBasicMaterial({ map: poolTex, color: 0xfff0dc, opacity: 0.42, ...add });
   const headMat = new THREE.MeshBasicMaterial({ color: 0xfff6e6 });
   const haloBillboard = new THREE.ShaderMaterial({
-    uniforms: { map: { value: haloTex }, color: { value: new THREE.Color(0xffd9a8) }, opacity: { value: 0.55 },
+    uniforms: { map: { value: haloTex }, color: { value: new THREE.Color(0xffd9a8) }, opacity: { value: 0.55 }, uBoost: { value: 1 },
       uRight: { value: new THREE.Vector3(1, 0, 0) }, uUp: { value: new THREE.Vector3(0, 1, 0) } },
-    vertexShader: TERR_GLSL + `uniform vec3 uRight; uniform vec3 uUp; varying vec2 vUv;
+    vertexShader: TERR_GLSL + `uniform vec3 uRight; uniform vec3 uUp; uniform float uBoost; varying vec2 vUv;
       void main() {
         vUv = uv;
         vec3 c = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-        float s = length(instanceMatrix[0].xyz);
+        float s = length(instanceMatrix[0].xyz) * uBoost;
         vec3 p = c + (uRight * position.x + uUp * position.y) * s;
         vec4 w = modelMatrix * vec4(c, 1.0); float g = terrH(w.xz);
         vec4 wp = modelMatrix * vec4(p, 1.0); wp.y += g;
@@ -1147,6 +1147,7 @@ export async function setupWorld({ map, D, three, explore, planner, onStatus }) 
       const fx = Math.sin(b), fz = -Math.cos(b);                                // camera heading on the ground (scene axes)
       haloBillboard.uniforms.uRight.value.set(Math.cos(b), 0, Math.sin(b));
       haloBillboard.uniforms.uUp.value.set(fx * Math.cos(p), Math.sin(p), fz * Math.cos(p));
+      haloBillboard.uniforms.uBoost.value = Math.min(6, Math.max(1, 2 ** (16.6 - map.getZoom())));   // from afar the glows stay big enough to see
     };
     night.add(halos);
     heads.forEach(([x, y, h, r], i) => {

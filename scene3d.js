@@ -652,7 +652,7 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     },
     render(gl, matrix) {
       const z = map.getZoom();
-      for (const [k, g] of Object.entries(groups)) g.visible = z >= LOD[k] && (k.endsWith('Out') ? layer.neighbours !== false : true) && (k === 'windows' || k === 'windowsOut' || k === 'furniture' || (k === 'facade' || k === 'facadeOut' ? layer.realistic !== false : layer.greenery !== false));
+      for (const [k, g] of Object.entries(groups)) g.visible = z >= (layer.night && k.startsWith('windows') ? 13.8 : LOD[k]) && (k.endsWith('Out') ? layer.neighbours !== false : true) && (k === 'windows' || k === 'windowsOut' || k === 'furniture' || (k === 'facade' || k === 'facadeOut' ? layer.realistic !== false : layer.greenery !== false));
       outside.blocks.visible = layer.neighbours !== false;
       // with terrain on, MapLibre lifts its own camera by the ground height at the centre but leaves that out of
       // the matrix it hands custom layers: take it off here so heights above sea level land on the map's ground
@@ -835,7 +835,7 @@ export async function add3D(map, D, { onProgress, beforeId } = {}) {
     setRain(on) { layer.rain = on; this.applyLight(); },
     applyLight() {
       const n = !!layer.night, r = !!layer.rain;
-      const L = n ? (r ? [0x7f93b8, 0x161b22, 0.45, 0x9aaccc, 0.12] : [0x8fa6d6, 0x1a2028, 0.55, 0xa9bce6, 0.25])
+      const L = n ? (r ? [0x8296c4, 0x1c2433, 0.6, 0x9aaccc, 0.15] : [0x7f9ae6, 0x1e2c48, 0.62, 0xa9bce6, 0.26])
         : (r ? [0xc9d1d9, 0x7f857f, 1.55, 0xd6dce3, 0.3] : [0xffffff, 0xb9ad96, 2.1, 0xfff4e0, 1.3]);
       hemi.color.set(L[0]); hemi.groundColor.set(L[1]); hemi.intensity = L[2]; sun.color.set(L[3]); sun.intensity = L[4];
       map.triggerRepaint();

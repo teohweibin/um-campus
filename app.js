@@ -158,6 +158,22 @@ function addCampus() {
   map.addSource('nb', { type: 'geojson', data: fc(nbFeatures), promoteId: 'i' });
 
   const before = 'building-flat';
+  // night: a warm glow at every street lamp along the roads, the whole city over (the 3D scene draws later, so its
+  // buildings cover the glows behind them); shown only at night, see applyTheme
+  if (!map.hasImage('lamp-glow')) {
+    const N = 64, cv = document.createElement('canvas'); cv.width = cv.height = N; const g = cv.getContext('2d');
+    const gr = g.createRadialGradient(N / 2, N / 2, 0, N / 2, N / 2, N / 2);
+    gr.addColorStop(0, 'rgba(255,246,222,1)'); gr.addColorStop(0.12, 'rgba(255,214,140,0.95)'); gr.addColorStop(0.35, 'rgba(255,176,80,0.42)');
+    gr.addColorStop(0.7, 'rgba(255,150,60,0.1)'); gr.addColorStop(1, 'rgba(255,140,50,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, N, N);
+    map.addImage('lamp-glow', g.getImageData(0, 0, N, N), { pixelRatio: 2 });
+  }
+  map.addLayer({ id: 'street-lamps', type: 'symbol', source: 'omt', 'source-layer': 'transportation', minzoom: 12.5,
+    filter: ['in', ['get', 'class'], ['literal', ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor']]],
+    layout: { visibility: 'none', 'symbol-placement': 'line', 'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 13, 34, 16, 70],
+      'icon-image': 'lamp-glow', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-rotation-alignment': 'viewport', 'icon-pitch-alignment': 'viewport',
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 12.5, 0.45, 15, 0.8, 17, 1.2] },
+    paint: { 'icon-opacity': ['interpolate', ['linear'], ['zoom'], 12.5, 0, 13.5, 0.9, 16.5, 0.85, 17.5, 0] } }, before);
   map.addLayer({ id: 'zone-fill', type: 'fill', source: 'zones', paint: { 'fill-color': ['match', ['get', 'kind'], 'college', '#f1e2cc', 'hospital', '#e2e7d9', 'sport', '#e5ead0', '#ebe5d6'], 'fill-opacity': 0.75 } }, 'hillshade');
   map.addLayer({ id: 'zone-line', type: 'line', source: 'zones', minzoom: 14, paint: { 'line-color': TEAL, 'line-opacity': 0.35, 'line-width': 1, 'line-dasharray': [3, 2] } }, before);
   map.addLayer({ id: 'campus-line', type: 'line', source: 'campus', paint: { 'line-color': TEAL, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.5, 17, 3], 'line-dasharray': [4, 2.5] } }, before);
@@ -627,23 +643,23 @@ function directionPlaces() {
 
 // ----------------------------------------------------------------------------- dark mode (night: street lights on)
 const NIGHT_PAINT = [
-  ['bg', 'background-color', '#141a21'],
-  ['landuse', 'fill-color', ['match', ['get', 'class'], 'residential', '#1a2129', ['commercial', 'retail'], '#1d2128', 'industrial', '#1c1f24',
-    ['university', 'college', 'school', 'hospital'], '#1b2328', ['cemetery'], '#1b241f', ['stadium', 'pitch', 'playground'], '#1f3326', '#141a21']],
-  ['landcover', 'fill-color', ['match', ['get', 'class'], 'wood', '#1c3022', ['grass', 'farmland'], '#20352a', 'wetland', '#1d3330', 'sand', '#2c2a22', '#20352a']],
-  ['park', 'fill-color', '#213628'],
+  ['bg', 'background-color', '#1b2130'],
+  ['landuse', 'fill-color', ['match', ['get', 'class'], 'residential', '#1f2636', ['commercial', 'retail'], '#222838', 'industrial', '#20242e',
+    ['university', 'college', 'school', 'hospital'], '#1e2a30', ['cemetery'], '#1d2a22', ['stadium', 'pitch', 'playground'], '#234a2d', '#1b2130']],
+  ['landcover', 'fill-color', ['match', ['get', 'class'], 'wood', '#1c3324', ['grass', 'farmland'], '#264530', 'wetland', '#1f3a36', 'sand', '#302e26', '#264530']],
+  ['park', 'fill-color', '#2a4a32'],
   ['hillshade', 'hillshade-shadow-color', '#000000'], ['hillshade', 'hillshade-highlight-color', '#2a3440'],
-  ['water', 'fill-color', '#142b3a'], ['water-edge', 'line-color', '#2b4a5a'], ['waterway', 'line-color', '#142b3a'],
+  ['water', 'fill-color', '#2b3d66'], ['water-edge', 'line-color', '#4a64a0'], ['waterway', 'line-color', '#2b3d66'],
   ['path', 'line-color', '#30363d'], ['road-casing', 'line-color', '#0d1115'], ['road-pavement', 'line-color', '#262c32'],
   ['road', 'line-color', ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary'], '#3b424a', '#30363d']],
   ['road-marking', 'line-color', '#9a8650'], ['rail', 'line-color', '#4a545e'],
-  ['building-flat', 'fill-color', '#1e252c'], ['building-flat', 'fill-outline-color', '#2b333b'],
-  ['road-name', 'text-color', '#9fabb6'], ['road-name', 'text-halo-color', '#141a21'],
+  ['building-flat', 'fill-color', '#232d40'], ['building-flat', 'fill-outline-color', '#33405a'],
+  ['road-name', 'text-color', '#9fabb6'], ['road-name', 'text-halo-color', '#1b2130'],
   ['place', 'text-color', '#7f8b96'], ['place', 'text-halo-color', '#141a21'],
-  ['zone-fill', 'fill-color', ['match', ['get', 'kind'], 'college', '#24211c', 'hospital', '#1b2626', 'sport', '#1e2a22', '#1d2329']],
+  ['zone-fill', 'fill-color', ['match', ['get', 'kind'], 'college', '#2a2622', 'hospital', '#1e2b2c', 'sport', '#22382a', '#212a33']],
   ['zone-label', 'text-color', '#b8c5dd'], ['zone-label', 'text-halo-color', '#141a21'],
   ['um-label', 'text-color', '#e3e8ec'], ['um-label', 'text-halo-color', '#141a21'],
-  ['nb-3d', 'fill-extrusion-color', '#2a3138'], ['trees', 'circle-color', '#2c4a33'],
+  ['nb-3d', 'fill-extrusion-color', '#2a3550'], ['trees', 'circle-color', '#2c4a33'],
   ['bus-stop', 'circle-color', '#141a21'], ['bus-stop-label', 'text-color', '#e3e8ec'], ['bus-stop-label', 'text-halo-color', '#141a21'],
   ['campus-line', 'line-color', '#6f84a8'], ['bus-route-casing', 'line-color', '#141a21'], ['shuttle-route-casing', 'line-color', '#141a21'], ['dir-casing', 'line-color', '#141a21'],
 ];
@@ -661,6 +677,7 @@ function applyTheme() {
     const v = dark ? value : dayPaint.get(key);
     if (v != null) map.setPaintProperty(id, prop, v);
   }
+  if (map.getLayer('street-lamps')) map.setLayoutProperty('street-lamps', 'visibility', dark ? 'visible' : 'none');
   three?.setNight?.(dark);
   window.__um?.world?.setNight?.(dark);
   if (typeof applyWeather === 'function') applyWeather();
@@ -745,7 +762,7 @@ async function load3D() {
       if (!map.getSource('terrain')) map.addSource('terrain', { ...style.sources.dem });
       map.setTerrain({ source: 'terrain', exaggeration: 1 });
     }
-    const { add3D, ASSETS } = await import('./scene3d.js?v=80');
+    const { add3D, ASSETS } = await import('./scene3d.js?v=82');
     ($('#statusTxt') || {}).textContent = 'Loading 3D greenery';
     three = await add3D(map, D, { beforeId: 'nb-3d',   // before the map's own 3D buildings, so they take our depth (scene3d.js depthGround)
        onProgress: (n, t) => (($('#statusTxt') || {}).textContent = `3D models ${n}/${t}`) });
@@ -782,7 +799,7 @@ async function load3D() {
     window.__um.directions = setupDirections({ map, D, explore: ex, places: directionPlaces(), onOpen: () => { $('#info').hidden = true; $('#legend').hidden = true; } });
     // the game world: 3D streets, furniture, parked cars, traffic and pedestrians
     try {
-      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=83');
+      const { setupWorld, WORLD_MODELS } = await import('./world.js?v=84');
       window.__um.world = await setupWorld({ map, D, three, explore: ex, planner: window.__um.directions.planner, onStatus: (t) => (($('#statusTxt') || {}).textContent = t) });
       // where the 3D streets are (campus data area and the bus-route strips: D.corridor.cover), the map's own flat
       // roads are hidden, so the two don't show through each other in mismatched strips; elsewhere, and when zoomed
